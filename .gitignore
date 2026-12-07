@@ -21,6 +21,7 @@ uyap_ruler_probe.txt
 # Manually placed reference docs and sample UYAP documents
 *.mhtml
 *.udf
+Dev-Files/
 
 # Editor / OS metadata
 .vscode/
