@@ -7,14 +7,16 @@
 - **Bağlam menüsü (`Applications` / `Shift+F10`):** İmleç konumunda sağ tık bağlam menüsünün açılması.
 - **Santimetre konum bildirimi (`Tab` ve `NVDA+Delete`):** İmlecin sayfanın sol ve üst kenarına uzaklığının Word standardında (`X,XX cm sayfanın sol kenarından, Y,YY cm sayfanın üst kenarından`) okunması.
 - **Sayfa değişimi bildirimi:** İmleç başka sayfaya geçtiğinde NVDA'nın `sayfa X` bilgisini otomatik seslendirmesi.
-- **Paragraf dolaşımı (`Ctrl+Yukarı` / `Ctrl+Aşağı`):** Word'deki gibi paragraf başına / sonraki veya önceki paragrafa gidip paragrafı seslendirme.
-- **Biçimlendirme ve kısayol seslendirmeleri:** `Ctrl+K` (kalın açık/kapalı), `Ctrl+T` (italik açık/kapalı), `Ctrl+Shift+A` (altı çizili açık/kapalı), `Ctrl+Shift+Yukarı/Aşağı` (punto), `Shift+F3` (büyük/küçük/baş harfler büyük modu), `Ctrl+Shift+Q` / `Ctrl+Shift+I` (girintiler), `Ctrl+Shift+B` (biçim kopyalama), `Ctrl+W` (boşluk işaretleri) ve `Ctrl+S` (kaydedildi).
-- **Hizalama kısayolları ve `NVDA+F` desteği:** UYAP `Giriş` paragraf araç çubuğu üzerinden çakışmasız `Ctrl+Alt+L` (sola hizalı), `Ctrl+Alt+E` (ortalı), `Ctrl+Alt+R` (sağa hizalı), `Ctrl+Alt+J` (iki yana yaslı) kısayolları ile `NVDA+F` biçimlendirme raporlamasına hizalama bilgisi eklenmesi.
+- **Paragraf dolaşımı (`Ctrl+Yukarı` / `Ctrl+Aşağı`):** Word'deki gibi paragraf başına / sonraki veya önceki paragrafa gidip paragrafı seslendirme (Ayarlar'dan açılıp kapatılabilir).
+- **Biçimlendirme ve kısayol seslendirmeleri:** `Ctrl+K` (kalın), `Ctrl+T` (italik), `Ctrl+Shift+A` (altı çizili), `Ctrl+Shift+Yukarı/Aşağı` (punto), `Shift+F3` (büyük/küçük/baş harfler büyük), `Ctrl+Shift+Q` / `Ctrl+Shift+I` (girintiler), `Ctrl+Shift+B` (biçim kopyalama), `Ctrl+W` (boşluk işaretleri) ve `Ctrl+S` (kaydedildi).
+- **Türkçe Microsoft Word hizalama kısayolları ve `NVDA+F` düzeltmesi:** `Ctrl+E` (sola hizalı), `Ctrl+R` (ortalı), `Ctrl+G` (sağa hizalı), `Ctrl+D` (iki yana yaslı) kısayolları (ek olarak `Ctrl+Alt+L/E/R/J` her zaman açık) ve `NVDA+F` için `TextAlign` enum + girinti desteği.
+- **NVDA Ayarlar kategorisi (`NVDA > Tercihler > Ayarlar > UYAP Doküman Editörü`):** Paragraf dolaşımı, Türkçe Word hizalama kısayolları ve metrik ölçü seçimleri için açıklamalı onay kutuları.
 
 ## Test Edilecekler
-- Biçimlendirme kısayollarının (`Ctrl+K`, `Ctrl+T`, `Ctrl+Shift+A`, `Ctrl+Shift+Yukarı/Aşağı`, `Shift+F3`, `Ctrl+Shift+Q/I/B`, `Ctrl+W`, `Ctrl+S`) seçim varken ve yokken canlı durum seslendirmeleri.
-- `Ctrl+Alt+L / E / R / J` hizalama kısayollarının farklı paragraf hizalamalarından geçişlerde çalışması ve seslendirmesi.
-- `NVDA+F` ile hizalama bilgisinin okunması.
+- `NVDA+F` komutunun yazı tipi, punto, hizalama ve girinti bilgilerini okuması.
+- Türkçe Word hizalama kısayollarının (`Ctrl+E`, `Ctrl+R`, `Ctrl+G`, `Ctrl+D`) çalışması ve yeni hizalamayı seslendirmesi.
+- `NVDA > Tercihler > Ayarlar > UYAP Doküman Editörü` altındaki 3 onay kutusunun açılıp kapatılmasının UYAP üzerindeki etkileri (ör. metrik kapalıyken piksel/punto okuma, hizalama/paragraf dolaşımı kapalıyken varsayılan UYAP tuşlarının geçmesi).
+- Biçimlendirme kısayollarının (`Ctrl+K`, `Ctrl+T`, `Ctrl+Shift+A`, `Ctrl+Shift+Yukarı/Aşağı`, `Shift+F3`, `Ctrl+Shift+Q/I/B`, `Ctrl+W`, `Ctrl+S`) canlı durum seslendirmeleri.
 
 ## İleride Yapılacaklar
 - Numaralandırma ve liste gibi özel alt menülerde NVDA odak/hareket takılmasının incelenip çözülmesi.

@@ -25,6 +25,13 @@ from scriptHandler import script
 
 _SCRIPT_CATEGORY = "UYAP Doküman Editörü"
 
+_CONF_SECTION = "uyapEditor"
+_CONF_DEFAULTS = {
+	"enableParagraphNavigation": True,
+	"useWordAlignmentShortcuts": True,
+	"useMetricMeasurements": True,
+}
+
 _SKIP_STATUS_ROLES = frozenset(
 	{
 		controlTypes.Role.MENUBAR,
@@ -60,12 +67,17 @@ _PAPER_SIZES_CM = {
 	"legal": (21.59, 35.56),
 }
 
-_JAB_ALIGN_TO_NVDA = {
-	0: "left",
-	1: "center",
-	2: "right",
-	3: "justify",
-}
+try:
+	from controlTypes.formatFields import TextAlign
+
+	_JAB_ALIGN_TO_NVDA = {
+		0: TextAlign.LEFT,
+		1: TextAlign.CENTER,
+		2: TextAlign.RIGHT,
+		3: TextAlign.JUSTIFY,
+	}
+except Exception:
+	_JAB_ALIGN_TO_NVDA = {}
 
 _JAB_ALIGN_TO_TR = {
 	0: "sola hizalı",
@@ -76,6 +88,20 @@ _JAB_ALIGN_TO_TR = {
 
 _PAGE_GAP_RATIO = 24.0 / 1350.0
 _PAGE_COUNT_RE = re.compile(r"Sayfa\s*:\s*(\d+)\s*/\s*(\d+)", re.IGNORECASE)
+
+
+def _get_setting(key, default=True):
+	"""uyapEditor yapılandırma anahtarının bool değerini güvenli biçimde okur."""
+	try:
+		if _CONF_SECTION not in config.conf.spec:
+			config.conf.spec[_CONF_SECTION] = {
+				"enableParagraphNavigation": "boolean(default=True)",
+				"useWordAlignmentShortcuts": "boolean(default=True)",
+				"useMetricMeasurements": "boolean(default=True)",
+			}
+		return bool(config.conf[_CONF_SECTION][key])
+	except Exception:
+		return _CONF_DEFAULTS.get(key, default)
 
 
 def _format_cm_tr(value):
@@ -638,36 +664,61 @@ class UyapJABTextInfo(JABTextInfo):
 			if formatConfig is not None:
 				report_page = formatConfig.get("reportPage", False)
 				report_align = formatConfig.get("reportAlignment", False)
+				report_indent = formatConfig.get("reportParagraphIndentation", False)
 			else:
 				doc_fmt = config.conf["documentFormatting"]
-				report_page = doc_fmt["reportPage"]
-				report_align = doc_fmt["reportAlignment"]
+				report_page = doc_fmt.get("reportPage", False)
+				report_align = doc_fmt.get("reportAlignment", False)
+				report_indent = doc_fmt.get("reportParagraphIndentation", False)
 		except Exception:
 			report_page = False
 			report_align = False
+			report_indent = False
 
-		if not report_page and not report_align:
+		if not report_page and not report_align and not report_indent:
 			return fields
 
-		page_str = None
+		extra = {}
 		if report_page:
 			try:
 				page_num = self.obj._getPageNumberForTextInfo(self)
 				if page_num is not None:
-					page_str = str(page_num)
+					extra["page-number"] = str(page_num)
 			except Exception:
 				pass
 
-		align_str = None
-		if report_align:
+		attrs = None
+		if report_align or report_indent:
 			try:
-				align_code = self.obj._getAlignmentAtOffset(self.bookmark.startOffset)
-				if align_code in _JAB_ALIGN_TO_NVDA:
-					align_str = _JAB_ALIGN_TO_NVDA[align_code]
+				attrs = self.obj._getTextAttributesAtOffset(self.bookmark.startOffset)
 			except Exception:
-				pass
+				attrs = None
 
-		if page_str is None and align_str is None:
+		if report_align and _JAB_ALIGN_TO_NVDA:
+			align_code = getattr(attrs, "alignment", None) if attrs is not None else None
+			if align_code not in _JAB_ALIGN_TO_NVDA:
+				try:
+					align_code = self.obj._getAlignmentAtOffset(self.bookmark.startOffset)
+				except Exception:
+					align_code = None
+			if align_code in _JAB_ALIGN_TO_NVDA:
+				extra["text-align"] = _JAB_ALIGN_TO_NVDA[align_code]
+
+		if report_indent and attrs is not None:
+			use_metric = _get_setting("useMetricMeasurements", True)
+			for jab_attr, field_key in (
+				("firstLineIndent", "first-line-indent"),
+				("leftIndent", "left-indent"),
+				("rightIndent", "right-indent"),
+			):
+				val = getattr(attrs, jab_attr, None)
+				if isinstance(val, (int, float)) and val > 0:
+					if use_metric:
+						extra[field_key] = f"{_format_cm_tr(_pt_to_cm(val))} cm"
+					else:
+						extra[field_key] = f"{_format_cm_tr(val)} punto"
+
+		if not extra:
 			return fields
 
 		has_format_change = False
@@ -677,18 +728,10 @@ class UyapJABTextInfo(JABTextInfo):
 				and item.command == "formatChange"
 				and isinstance(item.field, dict)
 			):
-				if page_str is not None:
-					item.field["page-number"] = page_str
-				if align_str is not None:
-					item.field["text-align"] = align_str
+				item.field.update(extra)
 				has_format_change = True
 
 		if not has_format_change:
-			extra = {}
-			if page_str is not None:
-				extra["page-number"] = page_str
-			if align_str is not None:
-				extra["text-align"] = align_str
 			fields.insert(
 				0,
 				textInfos.FieldCommand("formatChange", textInfos.FormatField(extra)),
@@ -696,6 +739,8 @@ class UyapJABTextInfo(JABTextInfo):
 		return fields
 
 	def _get_locationText(self):
+		if not _get_setting("useMetricMeasurements", True):
+			return super()._get_locationText()
 		try:
 			pt = self.obj._getPointForTextInfo(self)
 			if pt is not None:
@@ -979,7 +1024,10 @@ class UyapDocumentEditor(NVDAObject):
 		attrs = self._getTextAttributesAtOffset(offset)
 		val = getattr(attrs, attr_name, None) if attrs is not None else None
 		if val is not None and val > 0:
-			ui.message(f"{label_tr} {_format_cm_tr(_pt_to_cm(val))} cm")
+			if _get_setting("useMetricMeasurements", True):
+				ui.message(f"{label_tr} {_format_cm_tr(_pt_to_cm(val))} cm")
+			else:
+				ui.message(f"{label_tr} {_format_cm_tr(val)} punto")
 		else:
 			ui.message(fallback_msg)
 
@@ -1031,10 +1079,11 @@ class UyapDocumentEditor(NVDAObject):
 			logHandler.log.debug(f"UYAP Tab konum okunamadı: {e!r}")
 			return
 
-		loc_text = getattr(ti, "locationText", None)
-		if loc_text:
-			ui.message(loc_text)
-			return
+		if _get_setting("useMetricMeasurements", True):
+			loc_text = getattr(ti, "locationText", None)
+			if loc_text:
+				ui.message(loc_text)
+				return
 
 		pt = self._getPointForTextInfo(ti)
 		if pt is None:
@@ -1149,7 +1198,7 @@ class UyapDocumentEditor(NVDAObject):
 
 	@script(
 		gesture="kb:tab",
-		description="Sekme ekler ve yeni imleç konumunu santimetre olarak bildirir",
+		description="Sekme ekler ve yeni imleç konumunu bildirir",
 		category=_SCRIPT_CATEGORY,
 	)
 	def script_tab(self, gesture):
@@ -1171,7 +1220,10 @@ class UyapDocumentEditor(NVDAObject):
 		category=_SCRIPT_CATEGORY,
 	)
 	def script_nextParagraph(self, gesture):
-		self._moveToParagraph(1)
+		if _get_setting("enableParagraphNavigation", True):
+			self._moveToParagraph(1)
+		else:
+			gesture.send()
 
 	@script(
 		gesture="kb:control+upArrow",
@@ -1179,7 +1231,10 @@ class UyapDocumentEditor(NVDAObject):
 		category=_SCRIPT_CATEGORY,
 	)
 	def script_previousParagraph(self, gesture):
-		self._moveToParagraph(-1)
+		if _get_setting("enableParagraphNavigation", True):
+			self._moveToParagraph(-1)
+		else:
+			gesture.send()
 
 	@script(
 		gesture="kb:control+k",
@@ -1323,6 +1378,50 @@ class UyapDocumentEditor(NVDAObject):
 			lambda: self._announceSave(was_dirty),
 			delay_ms=150,
 		)
+
+	@script(
+		gesture="kb:control+e",
+		description="Word hizalama etkinken sola hizalar, aksi halde UYAP Ctrl+E kısayolunu iletir",
+		category=_SCRIPT_CATEGORY,
+	)
+	def script_wordAlignLeft(self, gesture):
+		if _get_setting("useWordAlignmentShortcuts", True):
+			self._applyAlignment(0)
+		else:
+			gesture.send()
+
+	@script(
+		gesture="kb:control+r",
+		description="Word hizalama etkinken ortalar, aksi halde UYAP Ctrl+R kısayolunu iletir",
+		category=_SCRIPT_CATEGORY,
+	)
+	def script_wordAlignCenter(self, gesture):
+		if _get_setting("useWordAlignmentShortcuts", True):
+			self._applyAlignment(1)
+		else:
+			gesture.send()
+
+	@script(
+		gesture="kb:control+g",
+		description="Word hizalama etkinken sağa hizalar, aksi halde UYAP Ctrl+G kısayolunu iletir",
+		category=_SCRIPT_CATEGORY,
+	)
+	def script_wordAlignRight(self, gesture):
+		if _get_setting("useWordAlignmentShortcuts", True):
+			self._applyAlignment(2)
+		else:
+			gesture.send()
+
+	@script(
+		gesture="kb:control+d",
+		description="Word hizalama etkinken iki yana yaslar, aksi halde UYAP Ctrl+D kısayolunu iletir",
+		category=_SCRIPT_CATEGORY,
+	)
+	def script_wordAlignJustify(self, gesture):
+		if _get_setting("useWordAlignmentShortcuts", True):
+			self._applyAlignment(3)
+		else:
+			gesture.send()
 
 	@script(
 		gesture="kb:control+alt+l",

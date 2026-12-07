@@ -1,24 +1,116 @@
 # -*- coding: utf-8 -*-
-"""UYAP Doküman Editörü için uygulama modülü eşleyici global eklentisi."""
+"""UYAP Doküman Editörü için uygulama modülü eşleyici ve NVDA ayar paneli."""
+
+import wx
 
 import appModuleHandler
+import config
 import globalPluginHandler
+import gui
+from gui import guiHelper, settingsDialogs
 
 UYAP_APP_NAME = "uyap doküman editörü"
 UYAP_MODULE_NAME = "uyap_editor"
 
+_CONF_SECTION = "uyapEditor"
+_CONF_SPEC = {
+	"enableParagraphNavigation": "boolean(default=True)",
+	"useWordAlignmentShortcuts": "boolean(default=True)",
+	"useMetricMeasurements": "boolean(default=True)",
+}
+
+
+def _ensure_config_spec():
+	"""uyapEditor yapılandırma bölümünün NVDA ayar şemasında tanımlı olmasını sağlar."""
+	if _CONF_SECTION not in config.conf.spec:
+		config.conf.spec[_CONF_SECTION] = dict(_CONF_SPEC)
+
+
+_ensure_config_spec()
+
+
+class UyapEditorSettingsPanel(settingsDialogs.SettingsPanel):
+	"""NVDA Ayarlar penceresi altındaki UYAP Doküman Editörü ayar kategorisi."""
+
+	title = "UYAP Doküman Editörü"
+
+	def _addCheckBoxWithNote(self, sHelper, label, note, conf_key):
+		cb = sHelper.addItem(wx.CheckBox(self, label=label))
+		cb.SetValue(bool(config.conf[_CONF_SECTION][conf_key]))
+		desc = sHelper.addItem(wx.StaticText(self, label=note))
+		desc.Wrap(500)
+		return cb
+
+	def makeSettings(self, settingsSizer):
+		_ensure_config_spec()
+		sHelper = guiHelper.BoxSizerHelper(self, sizer=settingsSizer)
+		self.paragraphNavCheckBox = self._addCheckBoxWithNote(
+			sHelper,
+			label=(
+				"Kontrol tuşu ile yukarı ve aşağı yön tuşlarıyla "
+				"paragraflar arasında dolaşımı etkinleştir"
+			),
+			note=(
+				"Varsayılan olarak büyük/küçük harf dönüşümüne atanmış "
+				"Ctrl+Yukarı ve Ctrl+Aşağı kısayolları yerine Shift+F3 "
+				"kısayolunu kullanmaya devam edebilirsiniz."
+			),
+			conf_key="enableParagraphNavigation",
+		)
+		self.wordAlignCheckBox = self._addCheckBoxWithNote(
+			sHelper,
+			label="Microsoft Word'ün varsayılan hizalama kısayollarını kullan",
+			note=(
+				"Ctrl+E (sola hizala), Ctrl+R (ortala), Ctrl+G (sağa hizala) ve "
+				"Ctrl+D (iki yana yasla) olarak çalışır. Bu seçenek etkinken "
+				"UYAP'ın Ctrl+E (Açıklama Ekle), Ctrl+G (Paragraf Özellikleri) ve "
+				"Ctrl+D (Değiştir) kısayolları devre dışı kalır; bu işlemlere üst "
+				"menülerden ulaşabilirsiniz. Kapalıyken Ctrl+Alt+L/E/R/J kullanılabilir."
+			),
+			conf_key="useWordAlignmentShortcuts",
+		)
+		self.metricCheckBox = self._addCheckBoxWithNote(
+			sHelper,
+			label="Metnin biçim ve konum bilgisinde metrik ölçüleri kullan",
+			note=(
+				"Etkinleştirildiğinde Tab, NVDA+Delete ve girinti bildirimleri "
+				"santimetre (cm) cinsinden okunur. Kapalıyken varsayılan "
+				"NVDA/UYAP piksel ve punto davranışı kullanılır."
+			),
+			conf_key="useMetricMeasurements",
+		)
+
+	def onSave(self):
+		_ensure_config_spec()
+		conf = config.conf[_CONF_SECTION]
+		conf["enableParagraphNavigation"] = self.paragraphNavCheckBox.IsChecked()
+		conf["useWordAlignmentShortcuts"] = self.wordAlignCheckBox.IsChecked()
+		conf["useMetricMeasurements"] = self.metricCheckBox.IsChecked()
+
 
 class GlobalPlugin(globalPluginHandler.GlobalPlugin):
-	"""UYAP Doküman Editörü uygulama adını uyap_editor modülüne bağlar."""
+	"""UYAP Doküman Editörü uygulama adını uyap_editor modülüne bağlar ve ayar panelini ekler."""
 
 	def __init__(self, *args, **kwargs):
 		super().__init__(*args, **kwargs)
+		_ensure_config_spec()
 		appModuleHandler.registerExecutableWithAppModule(
 			UYAP_APP_NAME,
 			UYAP_MODULE_NAME,
 		)
+		if UyapEditorSettingsPanel not in settingsDialogs.NVDASettingsDialog.categoryClasses:
+			settingsDialogs.NVDASettingsDialog.categoryClasses.append(
+				UyapEditorSettingsPanel
+			)
 
 	def terminate(self, *args, **kwargs):
+		try:
+			if UyapEditorSettingsPanel in settingsDialogs.NVDASettingsDialog.categoryClasses:
+				settingsDialogs.NVDASettingsDialog.categoryClasses.remove(
+					UyapEditorSettingsPanel
+				)
+		except Exception:
+			pass
 		try:
 			appModuleHandler.unregisterExecutable(UYAP_APP_NAME)
 		except Exception:
