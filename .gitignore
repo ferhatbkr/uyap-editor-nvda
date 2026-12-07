@@ -11,6 +11,7 @@ dist/
 # Temporary dumps, probes, test scripts and logs
 dump_uyap.py
 probe_ruler.py
+probe_*.py
 uyap_dump.txt
 uyap_ruler_probe.txt
 *_dump.txt
