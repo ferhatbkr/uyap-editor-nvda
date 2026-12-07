@@ -291,6 +291,11 @@ def _compute_prev_paragraph_target(get_range_fn, story_len, cur_offset):
 	return 0
 
 
+def _format_left_position_tr(left_cm):
+	"""Yalnızca sol kenardan santimetre uzaklığını biçimlendirir."""
+	return f"{_format_cm_tr(left_cm)} cm sayfanın sol kenarından"
+
+
 def _format_page_position_tr(left_cm, top_cm):
 	"""Sayfa kenarlarına uzaklık metnini Word standardında biçimlendirir."""
 	return (
@@ -1079,16 +1084,16 @@ class UyapDocumentEditor(NVDAObject):
 			logHandler.log.debug(f"UYAP Tab konum okunamadı: {e!r}")
 			return
 
-		if _get_setting("useMetricMeasurements", True):
-			loc_text = getattr(ti, "locationText", None)
-			if loc_text:
-				ui.message(loc_text)
-				return
-
 		pt = self._getPointForTextInfo(ti)
 		if pt is None:
 			logHandler.log.debug("UYAP Tab sonrası imleç koordinatı alınamadı.")
 			return
+
+		if _get_setting("useMetricMeasurements", True):
+			cm = self._pixelToPageCm(pt[0], pt[1])
+			if cm is not None:
+				ui.message(_format_left_position_tr(cm[0]))
+				return
 
 		pct = 0
 		try:
@@ -1197,8 +1202,8 @@ class UyapDocumentEditor(NVDAObject):
 			logHandler.log.warning(f"UYAP bağlam menüsü açılamadı: {e!r}")
 
 	@script(
-		gesture="kb:tab",
-		description="Sekme ekler ve yeni imleç konumunu bildirir",
+		gestures=["kb:tab", "kb:shift+tab"],
+		description="Sekme ekler ve imlecin sol kenardan konumunu bildirir",
 		category=_SCRIPT_CATEGORY,
 	)
 	def script_tab(self, gesture):
@@ -1380,8 +1385,8 @@ class UyapDocumentEditor(NVDAObject):
 		)
 
 	@script(
-		gesture="kb:control+e",
-		description="Word hizalama etkinken sola hizalar, aksi halde UYAP Ctrl+E kısayolunu iletir",
+		gesture="kb:control+l",
+		description="Word hizalama etkinken sola hizalar, aksi halde UYAP Ctrl+L kısayolunu iletir",
 		category=_SCRIPT_CATEGORY,
 	)
 	def script_wordAlignLeft(self, gesture):
@@ -1391,8 +1396,8 @@ class UyapDocumentEditor(NVDAObject):
 			gesture.send()
 
 	@script(
-		gesture="kb:control+r",
-		description="Word hizalama etkinken ortalar, aksi halde UYAP Ctrl+R kısayolunu iletir",
+		gesture="kb:control+e",
+		description="Word hizalama etkinken ortalar, aksi halde UYAP Ctrl+E kısayolunu iletir",
 		category=_SCRIPT_CATEGORY,
 	)
 	def script_wordAlignCenter(self, gesture):
@@ -1402,8 +1407,8 @@ class UyapDocumentEditor(NVDAObject):
 			gesture.send()
 
 	@script(
-		gesture="kb:control+g",
-		description="Word hizalama etkinken sağa hizalar, aksi halde UYAP Ctrl+G kısayolunu iletir",
+		gesture="kb:control+r",
+		description="Word hizalama etkinken sağa hizalar, aksi halde UYAP Ctrl+R kısayolunu iletir",
 		category=_SCRIPT_CATEGORY,
 	)
 	def script_wordAlignRight(self, gesture):
@@ -1413,8 +1418,8 @@ class UyapDocumentEditor(NVDAObject):
 			gesture.send()
 
 	@script(
-		gesture="kb:control+d",
-		description="Word hizalama etkinken iki yana yaslar, aksi halde UYAP Ctrl+D kısayolunu iletir",
+		gesture="kb:control+j",
+		description="Word hizalama etkinken iki yana yaslar, aksi halde UYAP Ctrl+J kısayolunu iletir",
 		category=_SCRIPT_CATEGORY,
 	)
 	def script_wordAlignJustify(self, gesture):

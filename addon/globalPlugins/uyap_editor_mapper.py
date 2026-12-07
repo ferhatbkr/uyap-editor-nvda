@@ -61,11 +61,11 @@ class UyapEditorSettingsPanel(settingsDialogs.SettingsPanel):
 			sHelper,
 			label="Microsoft Word'ün varsayılan hizalama kısayollarını kullan",
 			note=(
-				"Ctrl+E (sola hizala), Ctrl+R (ortala), Ctrl+G (sağa hizala) ve "
-				"Ctrl+D (iki yana yasla) olarak çalışır. Bu seçenek etkinken "
-				"UYAP'ın Ctrl+E (Açıklama Ekle), Ctrl+G (Paragraf Özellikleri) ve "
-				"Ctrl+D (Değiştir) kısayolları devre dışı kalır; bu işlemlere üst "
-				"menülerden ulaşabilirsiniz. Kapalıyken Ctrl+Alt+L/E/R/J kullanılabilir."
+				"Ctrl+L (sola hizala), Ctrl+E (ortala), Ctrl+R (sağa hizala) ve "
+				"Ctrl+J (iki yana yasla) olarak çalışır. Bu seçenek etkinken "
+				"UYAP'ın Ctrl+L (Açıklama Sil) ve Ctrl+E (Açıklama Ekle) "
+				"kısayolları devre dışı kalır; bu işlemlere Araçlar menüsünden "
+				"ulaşabilirsiniz. Kapalıyken Ctrl+Alt+L/E/R/J kullanılabilir."
 			),
 			conf_key="useWordAlignmentShortcuts",
 		)
