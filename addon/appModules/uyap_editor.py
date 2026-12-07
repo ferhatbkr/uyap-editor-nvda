@@ -7,11 +7,16 @@ import time
 
 import api
 import appModuleHandler
+import braille
+import config
 import controlTypes
 import core
 import logHandler
 import mouseHandler
+import review
+import speech
 import textInfos
+import textInfos.offsets
 import ui
 import winUser
 from NVDAObjects import NVDAObject
@@ -118,6 +123,99 @@ def _compute_page_cm(
 	if -0.05 < top_cm < 0.0:
 		top_cm = 0.0
 	return (left_cm, top_cm)
+
+
+def _compute_page_number(y, doc_top, doc_height, total_pages=1):
+	"""Ekran Y koordinatına göre 1 tabanlı sayfa numarasını hesaplar."""
+	if doc_height <= 0 or y <= -10000 or doc_top <= -10000:
+		return None
+	pages = max(1, int(total_pages))
+	page_slot_h = doc_height / pages
+	if page_slot_h <= 0:
+		return None
+	page_idx = max(0, min(pages - 1, int((y - doc_top) // page_slot_h)))
+	return page_idx + 1
+
+
+def _find_paragraph_offsets(get_range_fn, story_len, offset, chunk_size=2048):
+	"""Parçalı okuma ile offset konumunu kapsayan paragraf sınırlarını döndürür."""
+	if story_len <= 0:
+		return (0, 0)
+	offset = max(0, min(int(offset), story_len))
+
+	para_start = 0
+	pos = offset
+	for _ in range(64):
+		if pos <= 0:
+			para_start = 0
+			break
+		chunk_start = max(0, pos - chunk_size)
+		chunk = get_range_fn(chunk_start, pos) or ""
+		idx = max(chunk.rfind("\n"), chunk.rfind("\r"))
+		if idx != -1:
+			para_start = chunk_start + idx + 1
+			break
+		pos = chunk_start
+		if pos == 0:
+			para_start = 0
+			break
+	else:
+		para_start = pos
+
+	para_end = story_len
+	pos = offset
+	for _ in range(64):
+		if pos >= story_len:
+			para_end = story_len
+			break
+		chunk_end = min(story_len, pos + chunk_size)
+		chunk = get_range_fn(pos, chunk_end) or ""
+		n_idx = chunk.find("\n")
+		r_idx = chunk.find("\r")
+		if n_idx != -1 and r_idx != -1:
+			idx = min(n_idx, r_idx)
+		else:
+			idx = n_idx if n_idx != -1 else r_idx
+		if idx != -1:
+			para_end = pos + idx + 1
+			break
+		pos = chunk_end
+		if pos >= story_len:
+			para_end = story_len
+			break
+	else:
+		para_end = pos
+
+	return (para_start, para_end)
+
+
+def _compute_next_paragraph_target(get_range_fn, story_len, cur_offset):
+	"""Ctrl+Aşağı için sonraki paragraf başlangıcı hedefini döndürür."""
+	if story_len <= 0:
+		return 0
+	cur_offset = max(0, min(int(cur_offset), story_len))
+	_, cur_end = _find_paragraph_offsets(get_range_fn, story_len, cur_offset)
+	if cur_end < story_len:
+		return cur_end
+	if cur_offset < story_len:
+		last_ch = get_range_fn(story_len - 1, story_len) or ""
+		if last_ch in ("\n", "\r"):
+			return story_len
+	return cur_offset
+
+
+def _compute_prev_paragraph_target(get_range_fn, story_len, cur_offset):
+	"""Ctrl+Yukarı için Word kurallarına göre paragraf başı hedefini döndürür."""
+	if story_len <= 0:
+		return 0
+	cur_offset = max(0, min(int(cur_offset), story_len))
+	cur_start, _ = _find_paragraph_offsets(get_range_fn, story_len, cur_offset)
+	if cur_offset > cur_start:
+		return cur_start
+	if cur_start > 0:
+		prev_start, _ = _find_paragraph_offsets(get_range_fn, story_len, cur_start - 1)
+		return prev_start
+	return 0
 
 
 def _format_page_position_tr(left_cm, top_cm):
@@ -394,7 +492,57 @@ class UyapLayeredPaneChild(NVDAObject):
 
 
 class UyapJABTextInfo(JABTextInfo):
-	"""UYAP belge metni için sayfa kenarından santimetre konum bilgisi sağlar."""
+	"""UYAP belge metni için santimetre konumu, sayfa numarası ve paragraf sınırları sağlar."""
+
+	def _getParagraphOffsets(self, offset):
+		return _find_paragraph_offsets(
+			self._getTextRange,
+			self._getStoryLength(),
+			offset,
+		)
+
+	def getTextWithFields(self, formatConfig=None):
+		fields = super().getTextWithFields(formatConfig)
+		try:
+			report_page = (
+				formatConfig.get("reportPage", False)
+				if formatConfig is not None
+				else config.conf["documentFormatting"]["reportPage"]
+			)
+		except Exception:
+			report_page = False
+
+		if not report_page:
+			return fields
+
+		try:
+			page_num = self.obj._getPageNumberForTextInfo(self)
+		except Exception:
+			page_num = None
+
+		if page_num is None:
+			return fields
+
+		page_str = str(page_num)
+		has_format_change = False
+		for item in fields:
+			if (
+				isinstance(item, textInfos.FieldCommand)
+				and item.command == "formatChange"
+				and isinstance(item.field, dict)
+			):
+				item.field["page-number"] = page_str
+				has_format_change = True
+
+		if not has_format_change:
+			fields.insert(
+				0,
+				textInfos.FieldCommand(
+					"formatChange",
+					textInfos.FormatField({"page-number": page_str}),
+				),
+			)
+		return fields
 
 	def _get_locationText(self):
 		try:
@@ -489,6 +637,51 @@ class UyapDocumentEditor(NVDAObject):
 			return None
 		return self._getPointForTextInfo(ti)
 
+	def _getPageMetrics(self, doc_height):
+		"""Toplam sayfa sayısı ve kâğıt boyutlarını kısa süreli önbellekten döndürür."""
+		now = time.monotonic()
+		cache = getattr(self, "_pageMetricsCache", None)
+		if (
+			cache is not None
+			and cache[0] == doc_height
+			and (now - cache[1]) < 5.0
+		):
+			return (cache[2], cache[3], cache[4])
+		am = getattr(self, "appModule", None)
+		if am is not None and hasattr(am, "getPageLayoutInfo"):
+			total_pages, paper_w_cm, paper_h_cm = am.getPageLayoutInfo()
+		else:
+			total_pages, paper_w_cm, paper_h_cm = (1, 21.0, 29.7)
+		self._pageMetricsCache = (
+			doc_height,
+			now,
+			total_pages,
+			paper_w_cm,
+			paper_h_cm,
+		)
+		return (total_pages, paper_w_cm, paper_h_cm)
+
+	def _getPageNumberForTextInfo(self, ti):
+		"""Verilen TextInfo'nun bulunduğu 1 tabanlı sayfa numarasını döndürür."""
+		doc_loc = getattr(self, "location", None)
+		if (
+			doc_loc is None
+			or doc_loc.left <= -10000
+			or doc_loc.top <= -10000
+			or doc_loc.height <= 0
+		):
+			return None
+		total_pages, _, _ = self._getPageMetrics(doc_loc.height)
+		if total_pages <= 1:
+			return 1
+		pt = self._getPointForTextInfo(ti)
+		if pt is not None:
+			return _compute_page_number(pt[1], doc_loc.top, doc_loc.height, total_pages)
+		am = getattr(self, "appModule", None)
+		if am is not None and hasattr(am, "getCurrentPageNumber"):
+			return am.getCurrentPageNumber()
+		return None
+
 	def _pixelToPageCm(self, x, y):
 		"""Ekran piksel koordinatını aktif sayfaya göre (sol_cm, ust_cm) döndürür."""
 		doc_loc = getattr(self, "location", None)
@@ -500,27 +693,7 @@ class UyapDocumentEditor(NVDAObject):
 		):
 			return None
 
-		now = time.monotonic()
-		cache = getattr(self, "_pageMetricsCache", None)
-		if (
-			cache is not None
-			and cache[0] == doc_loc.height
-			and (now - cache[1]) < 5.0
-		):
-			total_pages, paper_w_cm, paper_h_cm = cache[2], cache[3], cache[4]
-		else:
-			am = getattr(self, "appModule", None)
-			if am is not None and hasattr(am, "getPageLayoutInfo"):
-				total_pages, paper_w_cm, paper_h_cm = am.getPageLayoutInfo()
-			else:
-				total_pages, paper_w_cm, paper_h_cm = (1, 21.0, 29.7)
-			self._pageMetricsCache = (
-				doc_loc.height,
-				now,
-				total_pages,
-				paper_w_cm,
-				paper_h_cm,
-			)
+		total_pages, paper_w_cm, paper_h_cm = self._getPageMetrics(doc_loc.height)
 
 		return _compute_page_cm(
 			x,
@@ -565,6 +738,78 @@ class UyapDocumentEditor(NVDAObject):
 
 		ui.message(f"%{pct}, {pt[0]}, {pt[1]} konumunda")
 
+	def _moveToParagraph(self, direction):
+		"""Word benzeri paragraf gezinmesi yapar ve hedef paragrafı okur."""
+		try:
+			ti = self.makeTextInfo(textInfos.POSITION_CARET)
+			cur_offset = ti.bookmark.startOffset
+			story_len = ti._getStoryLength()
+		except Exception as e:
+			logHandler.log.warning(f"UYAP paragraf konumu alınamadı: {e!r}")
+			return
+
+		if direction > 0:
+			target = _compute_next_paragraph_target(
+				ti._getTextRange,
+				story_len,
+				cur_offset,
+			)
+		else:
+			target = _compute_prev_paragraph_target(
+				ti._getTextRange,
+				story_len,
+				cur_offset,
+			)
+
+		try:
+			target_ti = self.makeTextInfo(textInfos.offsets.Offsets(target, target))
+		except Exception as e:
+			logHandler.log.warning(f"UYAP hedef paragraf TextInfo oluşturulamadı: {e!r}")
+			return
+
+		if target != cur_offset:
+			moved = False
+			try:
+				target_ti.updateCaret()
+				moved = True
+			except NotImplementedError:
+				pass
+			except Exception as e:
+				logHandler.log.debug(f"UYAP updateCaret hatası: {e!r}")
+
+			if not moved:
+				jc = getattr(self, "jabContext", None)
+				if jc is not None and hasattr(jc, "selectTextRange"):
+					try:
+						jc.selectTextRange(target, target)
+						moved = True
+					except Exception as e:
+						logHandler.log.warning(f"UYAP selectTextRange hatası: {e!r}")
+
+			if not moved:
+				logHandler.log.warning("UYAP paragraf gezinmesinde imleç taşınamadı.")
+
+		try:
+			review.handleCaretMove(target_ti)
+		except Exception:
+			pass
+
+		try:
+			speak_ti = target_ti.copy()
+			speak_ti.expand(textInfos.UNIT_PARAGRAPH)
+			speech.speakTextInfo(
+				speak_ti,
+				unit=textInfos.UNIT_PARAGRAPH,
+				reason=controlTypes.OutputReason.CARET,
+			)
+		except Exception as e:
+			logHandler.log.warning(f"UYAP paragraf seslendirilemedi: {e!r}")
+
+		try:
+			braille.handler.handleCaretMove(self)
+		except Exception:
+			pass
+
 	def _clickWhenModifiersReleased(self, x, y, attempts_left=12):
 		for vk in (winUser.VK_SHIFT, winUser.VK_CONTROL, winUser.VK_MENU):
 			try:
@@ -603,6 +848,20 @@ class UyapDocumentEditor(NVDAObject):
 			except Exception:
 				pass
 		self._tabTimer = core.callLater(80, self._reportCaretPosition)
+
+	@script(
+		gesture="kb:control+downArrow",
+		description="Sonraki paragrafa gider ve paragrafı okur",
+	)
+	def script_nextParagraph(self, gesture):
+		self._moveToParagraph(1)
+
+	@script(
+		gesture="kb:control+upArrow",
+		description="Paragraf başına veya önceki paragrafa gider ve paragrafı okur",
+	)
+	def script_previousParagraph(self, gesture):
+		self._moveToParagraph(-1)
 
 	@script(
 		gestures=["kb:applications", "kb:shift+f10"],
@@ -681,6 +940,26 @@ class AppModule(appModuleHandler.AppModule):
 	def getStatusBarText(self, obj):
 		texts = _collect_static_texts(obj, max_depth=4)
 		return ", ".join(texts) if texts else ""
+
+	def getCurrentPageNumber(self):
+		"""Durum çubuğundan aktif sayfa numarasını (1 tabanlı) okur."""
+		sb = self.statusBar
+		if sb is None:
+			return None
+		try:
+			first_panel = getattr(sb, "firstChild", None)
+			page_label = (
+				getattr(first_panel, "firstChild", None)
+				if first_panel is not None
+				else None
+			)
+			page_name = (getattr(page_label, "name", None) or "").strip()
+			match = _PAGE_COUNT_RE.search(page_name)
+			if match:
+				return max(1, int(match.group(1)))
+		except Exception:
+			pass
+		return None
 
 	def getPageLayoutInfo(self):
 		"""Durum çubuğundan toplam sayfa sayısı ve kağıt boyutunu (cm) okur."""
