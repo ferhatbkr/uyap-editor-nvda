@@ -23,6 +23,8 @@ from NVDAObjects import NVDAObject
 from NVDAObjects.JAB import JABTextInfo
 from scriptHandler import script
 
+_SCRIPT_CATEGORY = "UYAP Doküman Editörü"
+
 _SKIP_STATUS_ROLES = frozenset(
 	{
 		controlTypes.Role.MENUBAR,
@@ -58,6 +60,20 @@ _PAPER_SIZES_CM = {
 	"legal": (21.59, 35.56),
 }
 
+_JAB_ALIGN_TO_NVDA = {
+	0: "left",
+	1: "center",
+	2: "right",
+	3: "justify",
+}
+
+_JAB_ALIGN_TO_TR = {
+	0: "sola hizalı",
+	1: "ortalı",
+	2: "sağa hizalı",
+	3: "iki yana yaslı",
+}
+
 _PAGE_GAP_RATIO = 24.0 / 1350.0
 _PAGE_COUNT_RE = re.compile(r"Sayfa\s*:\s*(\d+)\s*/\s*(\d+)", re.IGNORECASE)
 
@@ -69,6 +85,37 @@ def _format_cm_tr(value):
 		rounded = 0.0
 	text = f"{rounded:.2f}".rstrip("0").rstrip(".")
 	return text.replace(".", ",")
+
+
+def _pt_to_cm(points):
+	"""PostScript punto değerini santimetreye çevirir."""
+	return float(points) * 2.54 / 72.0
+
+
+def _classify_case_mode(text):
+	"""Metnin harf biçimi durumunu (büyük/küçük/baş harfler büyük/karma) belirler."""
+	all_letters = [ch for ch in (text or "") if ch.isalpha()]
+	if not all_letters:
+		return None
+	if all(ch.isupper() for ch in all_letters):
+		return "büyük harf"
+	if all(ch.islower() for ch in all_letters):
+		return "küçük harf"
+
+	words = (text or "").split()
+	is_title = True
+	has_word_letters = False
+	for word in words:
+		letters = [ch for ch in word if ch.isalpha()]
+		if not letters:
+			continue
+		has_word_letters = True
+		if not (letters[0].isupper() and all(ch.islower() for ch in letters[1:])):
+			is_title = False
+			break
+	if has_word_letters and is_title:
+		return "baş harfler büyük"
+	return "karma harf"
 
 
 def _parse_paper_size_cm(text):
@@ -381,6 +428,90 @@ def _find_status_bar_bfs(fg):
 	return None
 
 
+def _find_menubar(fg):
+	"""Ön plan penceresinde UYAP üst menü çubuğunu bulur."""
+	if fg is None:
+		return None
+	try:
+		root = fg.firstChild
+		if root is not None:
+			layered = getattr(root, "lastChild", None)
+			if layered is not None:
+				for ch in layered.children:
+					if getattr(ch, "role", None) == controlTypes.Role.MENUBAR:
+						return ch
+	except Exception:
+		pass
+
+	queue = deque([(fg, 0)])
+	while queue:
+		node, depth = queue.popleft()
+		if node is None or depth > 4:
+			continue
+		try:
+			role = getattr(node, "role", None)
+		except Exception:
+			continue
+		if role == controlTypes.Role.MENUBAR:
+			return node
+		if depth > 0 and role in (
+			controlTypes.Role.SCROLLPANE,
+			controlTypes.Role.EDITABLETEXT,
+			controlTypes.Role.TOOLBAR,
+		):
+			continue
+		try:
+			for ch in node.children:
+				queue.append((ch, depth + 1))
+		except Exception:
+			continue
+	return None
+
+
+def _find_giris_toolbars(fg):
+	"""UYAP Giriş menüsü içindeki yazı, paragraf ve boyut araç çubuklarını döndürür."""
+	result = {"font": None, "para": None, "size": None}
+	menubar = _find_menubar(fg)
+	if menubar is None:
+		return result
+
+	giris = None
+	try:
+		for item in menubar.children:
+			if (
+				getattr(item, "role", None) == controlTypes.Role.MENU
+				and getattr(item, "name", None) == "Giriş"
+			):
+				giris = item
+				break
+	except Exception:
+		return result
+
+	if giris is None:
+		return result
+
+	try:
+		children = giris.children
+	except Exception:
+		return result
+
+	for ch in children:
+		if getattr(ch, "role", None) != controlTypes.Role.TOOLBAR:
+			continue
+		try:
+			cc = getattr(ch, "childCount", 0) or 0
+		except Exception:
+			cc = 0
+		if cc == 12 and result["font"] is None:
+			result["font"] = ch
+		elif cc == 11 and result["para"] is None:
+			result["para"] = ch
+		elif cc == 3 and result["size"] is None:
+			result["size"] = ch
+
+	return result
+
+
 def _is_layered_pane_jc(jc):
 	"""JABContext üzerinden hiç NVDAObject üretmeden katman panelini tanır."""
 	if jc is None:
@@ -492,7 +623,7 @@ class UyapLayeredPaneChild(NVDAObject):
 
 
 class UyapJABTextInfo(JABTextInfo):
-	"""UYAP belge metni için santimetre konumu, sayfa numarası ve paragraf sınırları sağlar."""
+	"""UYAP belge metni için santimetre konumu, sayfa numarası, hizalama ve paragraf sınırları sağlar."""
 
 	def _getParagraphOffsets(self, offset):
 		return _find_paragraph_offsets(
@@ -504,26 +635,41 @@ class UyapJABTextInfo(JABTextInfo):
 	def getTextWithFields(self, formatConfig=None):
 		fields = super().getTextWithFields(formatConfig)
 		try:
-			report_page = (
-				formatConfig.get("reportPage", False)
-				if formatConfig is not None
-				else config.conf["documentFormatting"]["reportPage"]
-			)
+			if formatConfig is not None:
+				report_page = formatConfig.get("reportPage", False)
+				report_align = formatConfig.get("reportAlignment", False)
+			else:
+				doc_fmt = config.conf["documentFormatting"]
+				report_page = doc_fmt["reportPage"]
+				report_align = doc_fmt["reportAlignment"]
 		except Exception:
 			report_page = False
+			report_align = False
 
-		if not report_page:
+		if not report_page and not report_align:
 			return fields
 
-		try:
-			page_num = self.obj._getPageNumberForTextInfo(self)
-		except Exception:
-			page_num = None
+		page_str = None
+		if report_page:
+			try:
+				page_num = self.obj._getPageNumberForTextInfo(self)
+				if page_num is not None:
+					page_str = str(page_num)
+			except Exception:
+				pass
 
-		if page_num is None:
+		align_str = None
+		if report_align:
+			try:
+				align_code = self.obj._getAlignmentAtOffset(self.bookmark.startOffset)
+				if align_code in _JAB_ALIGN_TO_NVDA:
+					align_str = _JAB_ALIGN_TO_NVDA[align_code]
+			except Exception:
+				pass
+
+		if page_str is None and align_str is None:
 			return fields
 
-		page_str = str(page_num)
 		has_format_change = False
 		for item in fields:
 			if (
@@ -531,16 +677,21 @@ class UyapJABTextInfo(JABTextInfo):
 				and item.command == "formatChange"
 				and isinstance(item.field, dict)
 			):
-				item.field["page-number"] = page_str
+				if page_str is not None:
+					item.field["page-number"] = page_str
+				if align_str is not None:
+					item.field["text-align"] = align_str
 				has_format_change = True
 
 		if not has_format_change:
+			extra = {}
+			if page_str is not None:
+				extra["page-number"] = page_str
+			if align_str is not None:
+				extra["text-align"] = align_str
 			fields.insert(
 				0,
-				textInfos.FieldCommand(
-					"formatChange",
-					textInfos.FormatField({"page-number": page_str}),
-				),
+				textInfos.FieldCommand("formatChange", textInfos.FormatField(extra)),
 			)
 		return fields
 
@@ -707,6 +858,170 @@ class UyapDocumentEditor(NVDAObject):
 			paper_h_cm,
 		)
 
+	def _getTextAttributesAtOffset(self, offset):
+		"""Belirtilen karakter dizinindeki JAB metin niteliklerini döndürür."""
+		jc = getattr(self, "jabContext", None)
+		if jc is None or not hasattr(jc, "getTextAttributesInRange"):
+			return None
+		try:
+			res = jc.getTextAttributesInRange(offset, offset)
+		except Exception:
+			return None
+		if isinstance(res, tuple):
+			return res[0] if res else None
+		return res
+
+	def _getActiveOffsetAndHasSelection(self):
+		"""Seçim başlangıç konumunu ve seçim olup olmadığını döndürür."""
+		try:
+			sel = self.makeTextInfo(textInfos.POSITION_SELECTION)
+			start = sel.bookmark.startOffset
+			end = sel.bookmark.endOffset
+			return (start, start < end)
+		except Exception:
+			pass
+		try:
+			caret = self.makeTextInfo(textInfos.POSITION_CARET)
+			return (caret.bookmark.startOffset, False)
+		except Exception:
+			return (0, False)
+
+	def _getAlignmentAtOffset(self, offset):
+		"""Belirtilen konumdaki paragraf hizalama kodunu (0..3) döndürür."""
+		attrs = self._getTextAttributesAtOffset(offset)
+		align = getattr(attrs, "alignment", None) if attrs is not None else None
+		if align in _JAB_ALIGN_TO_TR:
+			return align
+		am = getattr(self, "appModule", None)
+		if am is not None and hasattr(am, "getToolbarAlignment"):
+			return am.getToolbarAlignment()
+		return None
+
+	def _scheduleActionAnnouncement(self, callback, delay_ms=90):
+		"""Önceki bekleyen eylem zamanlayıcısını iptal edip yenisini planlar."""
+		timer = getattr(self, "_actionTimer", None)
+		if timer is not None:
+			try:
+				if hasattr(timer, "Stop"):
+					timer.Stop()
+				elif hasattr(timer, "stop"):
+					timer.stop()
+			except Exception:
+				pass
+		self._actionTimer = core.callLater(delay_ms, callback)
+
+	def _announceFontToggle(self, toggle_index, attr_name, label_tr):
+		if api.getFocusObject() != self:
+			return
+		offset, has_selection = self._getActiveOffsetAndHasSelection()
+		state = None
+		if has_selection:
+			attrs = self._getTextAttributesAtOffset(offset)
+			if attrs is not None and hasattr(attrs, attr_name):
+				state = bool(getattr(attrs, attr_name))
+		if state is None:
+			am = getattr(self, "appModule", None)
+			if am is not None and hasattr(am, "getFontToggleState"):
+				state = am.getFontToggleState(toggle_index)
+		if state is None:
+			attrs = self._getTextAttributesAtOffset(offset)
+			if attrs is not None and hasattr(attrs, attr_name):
+				state = bool(getattr(attrs, attr_name))
+		if state is not None:
+			ui.message(f"{label_tr} {'açık' if state else 'kapalı'}")
+
+	def _announceFontSize(self):
+		if api.getFocusObject() != self:
+			return
+		offset, has_selection = self._getActiveOffsetAndHasSelection()
+		size = None
+		if has_selection:
+			attrs = self._getTextAttributesAtOffset(offset)
+			val = getattr(attrs, "fontSize", None) if attrs is not None else None
+			if val is not None and val > 0:
+				size = val
+		if size is None:
+			am = getattr(self, "appModule", None)
+			if am is not None and hasattr(am, "getToolbarFontSize"):
+				size = am.getToolbarFontSize()
+		if size is None:
+			attrs = self._getTextAttributesAtOffset(offset)
+			val = getattr(attrs, "fontSize", None) if attrs is not None else None
+			if val is not None and val > 0:
+				size = val
+		if size is not None:
+			ui.message(f"{size} punto")
+
+	def _announceCaseMode(self, start, end, before_text):
+		if api.getFocusObject() != self:
+			return
+		after_text = ""
+		try:
+			if end > start:
+				ti = self.makeTextInfo(textInfos.offsets.Offsets(start, end))
+				after_text = ti.text or ""
+			else:
+				sel = self.makeTextInfo(textInfos.POSITION_SELECTION)
+				after_text = sel.text or ""
+		except Exception:
+			pass
+
+		mode = _classify_case_mode(after_text)
+		if after_text != before_text and mode is not None:
+			ui.message(mode)
+		elif not after_text.strip():
+			ui.message("harf modu değiştirmek için metin seçin")
+
+	def _announceIndent(self, attr_name, label_tr, fallback_msg):
+		if api.getFocusObject() != self:
+			return
+		offset, _ = self._getActiveOffsetAndHasSelection()
+		attrs = self._getTextAttributesAtOffset(offset)
+		val = getattr(attrs, attr_name, None) if attrs is not None else None
+		if val is not None and val > 0:
+			ui.message(f"{label_tr} {_format_cm_tr(_pt_to_cm(val))} cm")
+		else:
+			ui.message(fallback_msg)
+
+	def _announceSave(self, was_dirty):
+		if api.getFocusObject() != self:
+			return
+		try:
+			fg = api.getForegroundObject()
+			fg_name = (getattr(fg, "name", None) or "") if fg is not None else ""
+		except Exception:
+			fg_name = ""
+		if was_dirty and "(*)" not in fg_name:
+			ui.message("kaydedildi")
+
+	def _announceAlignment(self, expected_code):
+		if api.getFocusObject() != self:
+			return
+		offset, _ = self._getActiveOffsetAndHasSelection()
+		actual = self._getAlignmentAtOffset(offset)
+		code = actual if actual in _JAB_ALIGN_TO_TR else expected_code
+		ui.message(_JAB_ALIGN_TO_TR[code])
+
+	def _applyAlignment(self, align_code):
+		am = getattr(self, "appModule", None)
+		btns = (
+			am.getAlignmentButtons()
+			if am is not None and hasattr(am, "getAlignmentButtons")
+			else None
+		)
+		if not btns or not (0 <= align_code < len(btns)):
+			ui.message("hizalama düğmesi bulunamadı")
+			return
+		try:
+			btns[align_code].doAction()
+		except Exception as e:
+			logHandler.log.warning(f"UYAP hizalama eylemi başarısız: {e!r}")
+			return
+		self._scheduleActionAnnouncement(
+			lambda: self._announceAlignment(align_code),
+			delay_ms=90,
+		)
+
 	def _reportCaretPosition(self):
 		if api.getFocusObject() != self:
 			return
@@ -835,6 +1150,7 @@ class UyapDocumentEditor(NVDAObject):
 	@script(
 		gesture="kb:tab",
 		description="Sekme ekler ve yeni imleç konumunu santimetre olarak bildirir",
+		category=_SCRIPT_CATEGORY,
 	)
 	def script_tab(self, gesture):
 		gesture.send()
@@ -852,6 +1168,7 @@ class UyapDocumentEditor(NVDAObject):
 	@script(
 		gesture="kb:control+downArrow",
 		description="Sonraki paragrafa gider ve paragrafı okur",
+		category=_SCRIPT_CATEGORY,
 	)
 	def script_nextParagraph(self, gesture):
 		self._moveToParagraph(1)
@@ -859,13 +1176,190 @@ class UyapDocumentEditor(NVDAObject):
 	@script(
 		gesture="kb:control+upArrow",
 		description="Paragraf başına veya önceki paragrafa gider ve paragrafı okur",
+		category=_SCRIPT_CATEGORY,
 	)
 	def script_previousParagraph(self, gesture):
 		self._moveToParagraph(-1)
 
 	@script(
+		gesture="kb:control+k",
+		description="Kalın biçimini değiştirir ve yeni durumu bildirir",
+		category=_SCRIPT_CATEGORY,
+	)
+	def script_toggleBold(self, gesture):
+		gesture.send()
+		self._scheduleActionAnnouncement(
+			lambda: self._announceFontToggle(0, "bold", "kalın"),
+		)
+
+	@script(
+		gesture="kb:control+t",
+		description="İtalik biçimini değiştirir ve yeni durumu bildirir",
+		category=_SCRIPT_CATEGORY,
+	)
+	def script_toggleItalic(self, gesture):
+		gesture.send()
+		self._scheduleActionAnnouncement(
+			lambda: self._announceFontToggle(1, "italic", "italik"),
+		)
+
+	@script(
+		gesture="kb:control+shift+a",
+		description="Altı çizili biçimini değiştirir ve yeni durumu bildirir",
+		category=_SCRIPT_CATEGORY,
+	)
+	def script_toggleUnderline(self, gesture):
+		gesture.send()
+		self._scheduleActionAnnouncement(
+			lambda: self._announceFontToggle(2, "underline", "altı çizili"),
+		)
+
+	@script(
+		gesture="kb:control+shift+upArrow",
+		description="Yazı tipi boyutunu büyütür ve yeni boyutu bildirir",
+		category=_SCRIPT_CATEGORY,
+	)
+	def script_increaseFontSize(self, gesture):
+		gesture.send()
+		self._scheduleActionAnnouncement(self._announceFontSize)
+
+	@script(
+		gesture="kb:control+shift+downArrow",
+		description="Yazı tipi boyutunu küçültür ve yeni boyutu bildirir",
+		category=_SCRIPT_CATEGORY,
+	)
+	def script_decreaseFontSize(self, gesture):
+		gesture.send()
+		self._scheduleActionAnnouncement(self._announceFontSize)
+
+	@script(
+		gesture="kb:shift+f3",
+		description="Harf modunu değiştirir ve yeni modu bildirir",
+		category=_SCRIPT_CATEGORY,
+	)
+	def script_cycleCaseMode(self, gesture):
+		start = 0
+		end = 0
+		before_text = ""
+		try:
+			sel = self.makeTextInfo(textInfos.POSITION_SELECTION)
+			start = sel.bookmark.startOffset
+			end = sel.bookmark.endOffset
+			before_text = sel.text or ""
+			if start == end:
+				word_ti = sel.copy()
+				word_ti.expand(textInfos.UNIT_WORD)
+				start = word_ti.bookmark.startOffset
+				end = word_ti.bookmark.endOffset
+				before_text = word_ti.text or ""
+		except Exception:
+			pass
+		gesture.send()
+		self._scheduleActionAnnouncement(
+			lambda: self._announceCaseMode(start, end, before_text),
+		)
+
+	@script(
+		gesture="kb:control+shift+q",
+		description="İlk satır girintisini artırır ve yeni değeri bildirir",
+		category=_SCRIPT_CATEGORY,
+	)
+	def script_increaseFirstLineIndent(self, gesture):
+		gesture.send()
+		self._scheduleActionAnnouncement(
+			lambda: self._announceIndent(
+				"firstLineIndent",
+				"ilk satır girintisi",
+				"ilk satır girintisi artırıldı",
+			),
+		)
+
+	@script(
+		gesture="kb:control+shift+i",
+		description="Asılı girintiyi artırır ve yeni değeri bildirir",
+		category=_SCRIPT_CATEGORY,
+	)
+	def script_increaseHangingIndent(self, gesture):
+		gesture.send()
+		self._scheduleActionAnnouncement(
+			lambda: self._announceIndent(
+				"leftIndent",
+				"asılı girinti",
+				"asılı girinti artırıldı",
+			),
+		)
+
+	@script(
+		gesture="kb:control+shift+b",
+		description="Biçimi kopyalar ve bildirir",
+		category=_SCRIPT_CATEGORY,
+	)
+	def script_copyFormat(self, gesture):
+		gesture.send()
+		ui.message("biçim kopyalandı")
+
+	@script(
+		gesture="kb:control+w",
+		description="Boşluk ve düzenleme işaretlerini açıp kapatır ve bildirir",
+		category=_SCRIPT_CATEGORY,
+	)
+	def script_toggleWhitespace(self, gesture):
+		gesture.send()
+		ui.message("boşluk işaretleri değiştirildi")
+
+	@script(
+		gesture="kb:control+s",
+		description="Belgeyi kaydeder ve kayıt tamamlandığında bildirir",
+		category=_SCRIPT_CATEGORY,
+	)
+	def script_saveDocument(self, gesture):
+		try:
+			fg = api.getForegroundObject()
+			was_dirty = "(*)" in ((getattr(fg, "name", None) or "") if fg else "")
+		except Exception:
+			was_dirty = False
+		gesture.send()
+		self._scheduleActionAnnouncement(
+			lambda: self._announceSave(was_dirty),
+			delay_ms=150,
+		)
+
+	@script(
+		gesture="kb:control+alt+l",
+		description="Paragrafı sola hizalar ve bildirir",
+		category=_SCRIPT_CATEGORY,
+	)
+	def script_alignLeft(self, gesture):
+		self._applyAlignment(0)
+
+	@script(
+		gesture="kb:control+alt+e",
+		description="Paragrafı ortalar ve bildirir",
+		category=_SCRIPT_CATEGORY,
+	)
+	def script_alignCenter(self, gesture):
+		self._applyAlignment(1)
+
+	@script(
+		gesture="kb:control+alt+r",
+		description="Paragrafı sağa hizalar ve bildirir",
+		category=_SCRIPT_CATEGORY,
+	)
+	def script_alignRight(self, gesture):
+		self._applyAlignment(2)
+
+	@script(
+		gesture="kb:control+alt+j",
+		description="Paragrafı iki yana yaslar ve bildirir",
+		category=_SCRIPT_CATEGORY,
+	)
+	def script_alignJustify(self, gesture):
+		self._applyAlignment(3)
+
+	@script(
 		gestures=["kb:applications", "kb:shift+f10"],
 		description="İmleç konumunda sağ tık bağlam menüsünü açar",
+		category=_SCRIPT_CATEGORY,
 	)
 	def script_openContextMenu(self, gesture):
 		viewport = None
@@ -919,6 +1413,8 @@ class AppModule(appModuleHandler.AppModule):
 		super().__init__(*args, **kwargs)
 		self._cachedStatusBar = None
 		self._cachedStatusBarHwnd = None
+		self._cachedToolbars = None
+		self._cachedToolbarsHwnd = None
 
 	def _get_statusBar(self):
 		fg = api.getForegroundObject()
@@ -936,6 +1432,106 @@ class AppModule(appModuleHandler.AppModule):
 		self._cachedStatusBar = sb
 		self._cachedStatusBarHwnd = hwnd
 		return sb
+
+	def getGirisToolbars(self):
+		"""UYAP Giriş menüsündeki biçim, paragraf ve boyut araç çubuklarını döndürür."""
+		fg = api.getForegroundObject()
+		if fg is None:
+			return {"font": None, "para": None, "size": None}
+		hwnd = getattr(fg, "windowHandle", None)
+		if (
+			self._cachedToolbars is not None
+			and self._cachedToolbarsHwnd == hwnd
+			and any(self._cachedToolbars.values())
+		):
+			return self._cachedToolbars
+		toolbars = _find_giris_toolbars(fg)
+		if any(toolbars.values()):
+			self._cachedToolbars = toolbars
+			self._cachedToolbarsHwnd = hwnd
+		return toolbars
+
+	def getFontToggleState(self, toggle_index):
+		"""Yazı tipi araç çubuğundaki geçiş düğmesinin (0:kalın, 1:italik, 2:altı çizili) durumunu döndürür."""
+		font_bar = self.getGirisToolbars().get("font")
+		if font_bar is None:
+			return None
+		try:
+			toggles = [
+				ch
+				for ch in font_bar.children
+				if getattr(ch, "role", None) == controlTypes.Role.TOGGLEBUTTON
+			]
+			if 0 <= toggle_index < len(toggles):
+				return controlTypes.State.PRESSED in getattr(
+					toggles[toggle_index], "states", set()
+				)
+		except Exception:
+			pass
+		return None
+
+	def getAlignmentButtons(self):
+		"""Paragraf araç çubuğundaki 4 hizalama düğmesini [sol, orta, sağ, iki yana] döndürür."""
+		para_bar = self.getGirisToolbars().get("para")
+		if para_bar is None:
+			return None
+		try:
+			children = para_bar.children
+			if len(children) >= 9:
+				btns = children[5:9]
+				if all(
+					getattr(b, "role", None) == controlTypes.Role.TOGGLEBUTTON
+					for b in btns
+				):
+					return btns
+		except Exception:
+			pass
+		return None
+
+	def getToolbarAlignment(self):
+		"""Araç çubuğundaki basılı hizalama düğmesinin indeksini (0..3) döndürür."""
+		btns = self.getAlignmentButtons()
+		if not btns:
+			return None
+		for idx, btn in enumerate(btns):
+			try:
+				if controlTypes.State.PRESSED in getattr(btn, "states", set()):
+					return idx
+			except Exception:
+				continue
+		return None
+
+	def getToolbarFontSize(self):
+		"""Yazı boyutu açılır kutusundaki güncel punto değerini döndürür."""
+		size_bar = self.getGirisToolbars().get("size")
+		if size_bar is None:
+			return None
+		try:
+			combos = [
+				ch
+				for ch in size_bar.children
+				if getattr(ch, "role", None) == controlTypes.Role.COMBOBOX
+			]
+			if len(combos) >= 3:
+				size_combo = combos[2]
+				for ch in size_combo.children:
+					if getattr(ch, "role", None) == controlTypes.Role.EDITABLETEXT:
+						ti = ch.makeTextInfo(textInfos.POSITION_ALL)
+						txt = (ti.text or "").strip()
+						if txt:
+							try:
+								return int(txt)
+							except ValueError:
+								return txt
+				val = (getattr(size_combo, "value", None) or "").strip()
+				if val:
+					try:
+						return int(val)
+					except ValueError:
+						return val
+		except Exception:
+			pass
+		return None
 
 	def getStatusBarText(self, obj):
 		texts = _collect_static_texts(obj, max_depth=4)
