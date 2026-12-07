@@ -1,0 +1,29 @@
+# Python bytecode & caches
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Build / packaging outputs
+*.nvda-addon
+build/
+dist/
+
+# Temporary dumps, probes, test scripts and logs
+dump_uyap.py
+probe_ruler.py
+uyap_dump.txt
+uyap_ruler_probe.txt
+*_dump.txt
+*_probe.txt
+*.log
+*.tmp
+
+# Manually placed reference docs and sample UYAP documents
+*.mhtml
+*.udf
+
+# Editor / OS metadata
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store
