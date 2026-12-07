@@ -11,6 +11,7 @@ import braille
 import config
 import controlTypes
 import core
+import keyboardHandler
 import logHandler
 import mouseHandler
 import review
@@ -28,6 +29,7 @@ _SCRIPT_CATEGORY = "UYAP Doküman Editörü"
 _CONF_SECTION = "uyapEditor"
 _CONF_DEFAULTS = {
 	"enableParagraphNavigation": True,
+	"enableParagraphSelection": True,
 	"useWordAlignmentShortcuts": True,
 	"useMetricMeasurements": True,
 }
@@ -96,6 +98,7 @@ def _get_setting(key, default=True):
 		if _CONF_SECTION not in config.conf.spec:
 			config.conf.spec[_CONF_SECTION] = {
 				"enableParagraphNavigation": "boolean(default=True)",
+				"enableParagraphSelection": "boolean(default=True)",
 				"useWordAlignmentShortcuts": "boolean(default=True)",
 				"useMetricMeasurements": "boolean(default=True)",
 			}
@@ -289,6 +292,52 @@ def _compute_prev_paragraph_target(get_range_fn, story_len, cur_offset):
 		prev_start, _ = _find_paragraph_offsets(get_range_fn, story_len, cur_start - 1)
 		return prev_start
 	return 0
+
+
+def _compute_paragraph_selection_step(
+	get_range_fn,
+	story_len,
+	sel_start,
+	sel_end,
+	caret_offset,
+	saved_anchor,
+	direction,
+):
+	"""Ctrl+Shift+Yukarı/Aşağı için yeni seçim aralığı (new_start, new_end, new_anchor) döndürür."""
+	if story_len <= 0:
+		return (0, 0, None)
+
+	sel_start = max(0, min(int(sel_start), story_len))
+	sel_end = max(sel_start, min(int(sel_end), story_len))
+	caret_offset = max(0, min(int(caret_offset), story_len))
+
+	if sel_start == sel_end:
+		anchor = caret_offset
+		active = caret_offset
+	else:
+		if saved_anchor == sel_start:
+			anchor, active = sel_start, sel_end
+		elif saved_anchor == sel_end:
+			anchor, active = sel_end, sel_start
+		elif caret_offset == sel_start:
+			anchor, active = sel_end, sel_start
+		elif caret_offset == sel_end:
+			anchor, active = sel_start, sel_end
+		elif abs(caret_offset - sel_start) < abs(caret_offset - sel_end):
+			anchor, active = sel_end, sel_start
+		else:
+			anchor, active = sel_start, sel_end
+
+	if direction > 0:
+		_, cur_end = _find_paragraph_offsets(get_range_fn, story_len, active)
+		new_active = cur_end
+	else:
+		new_active = _compute_prev_paragraph_target(get_range_fn, story_len, active)
+
+	new_start = min(anchor, new_active)
+	new_end = max(anchor, new_active)
+	new_anchor = None if new_start == new_end else anchor
+	return (new_start, new_end, new_anchor)
 
 
 def _format_left_position_tr(left_cm):
@@ -1109,6 +1158,7 @@ class UyapDocumentEditor(NVDAObject):
 
 	def _moveToParagraph(self, direction):
 		"""Word benzeri paragraf gezinmesi yapar ve hedef paragrafı okur."""
+		self._selectionAnchor = None
 		try:
 			ti = self.makeTextInfo(textInfos.POSITION_CARET)
 			cur_offset = ti.bookmark.startOffset
@@ -1178,6 +1228,88 @@ class UyapDocumentEditor(NVDAObject):
 			braille.handler.handleCaretMove(self)
 		except Exception:
 			pass
+
+	def _selectByParagraph(self, direction):
+		"""Word benzeri paragraf paragraf metin seçimi yapar ve değişikliği seslendirir."""
+		try:
+			old_sel = self.makeTextInfo(textInfos.POSITION_SELECTION)
+			caret_ti = self.makeTextInfo(textInfos.POSITION_CARET)
+			sel_start = old_sel.bookmark.startOffset
+			sel_end = old_sel.bookmark.endOffset
+			caret_offset = caret_ti.bookmark.startOffset
+			story_len = caret_ti._getStoryLength()
+		except Exception as e:
+			logHandler.log.warning(f"UYAP paragraf seçim bilgisi alınamadı: {e!r}")
+			return
+
+		new_start, new_end, new_anchor = _compute_paragraph_selection_step(
+			caret_ti._getTextRange,
+			story_len,
+			sel_start,
+			sel_end,
+			caret_offset,
+			getattr(self, "_selectionAnchor", None),
+			direction,
+		)
+		self._selectionAnchor = new_anchor
+
+		if (new_start, new_end) == (sel_start, sel_end):
+			return
+
+		try:
+			new_sel = self.makeTextInfo(textInfos.offsets.Offsets(new_start, new_end))
+		except Exception as e:
+			logHandler.log.warning(f"UYAP hedef seçim TextInfo oluşturulamadı: {e!r}")
+			return
+
+		updated = False
+		try:
+			new_sel.updateSelection()
+			updated = True
+		except NotImplementedError:
+			pass
+		except Exception as e:
+			logHandler.log.debug(f"UYAP updateSelection hatası: {e!r}")
+
+		if not updated:
+			jc = getattr(self, "jabContext", None)
+			if jc is not None and hasattr(jc, "selectTextRange"):
+				try:
+					jc.selectTextRange(new_start, new_end)
+					updated = True
+				except Exception as e:
+					logHandler.log.warning(f"UYAP selectTextRange hatası: {e!r}")
+
+		if not updated:
+			logHandler.log.warning("UYAP paragraf seçimi uygulanamadı.")
+			return
+
+		try:
+			review.handleCaretMove(new_sel)
+		except Exception:
+			pass
+
+		try:
+			speech.speakSelectionChange(old_sel, new_sel)
+		except Exception as e:
+			logHandler.log.warning(f"UYAP seçim değişikliği seslendirilemedi: {e!r}")
+
+		try:
+			braille.handler.handleCaretMove(self)
+		except Exception:
+			pass
+
+	def _sendUyapFontSizeKey(self, direction):
+		"""UYAP'ın kendi Ctrl+Shift+Yukarı/Aşağı yazı boyutu kısayolunu iletir."""
+		key_name = "control+shift+upArrow" if direction > 0 else "control+shift+downArrow"
+		try:
+			keyboardHandler.KeyboardInputGesture.fromName(key_name).send()
+		except Exception as e:
+			logHandler.log.warning(
+				f"UYAP yazı boyutu kısayolu gönderilemedi ({key_name}): {e!r}"
+			)
+			return
+		self._scheduleActionAnnouncement(self._announceFontSize, delay_ms=100)
 
 	def _clickWhenModifiersReleased(self, x, y, attempts_left=12):
 		for vk in (winUser.VK_SHIFT, winUser.VK_CONTROL, winUser.VK_MENU):
@@ -1276,21 +1408,49 @@ class UyapDocumentEditor(NVDAObject):
 
 	@script(
 		gesture="kb:control+shift+upArrow",
-		description="Yazı tipi boyutunu büyütür ve yeni boyutu bildirir",
+		description=(
+			"Açıksa önceki paragrafa kadar metni seçer; kapalıysa "
+			"yazı tipi boyutunu büyütür"
+		),
 		category=_SCRIPT_CATEGORY,
 	)
-	def script_increaseFontSize(self, gesture):
-		gesture.send()
-		self._scheduleActionAnnouncement(self._announceFontSize)
+	def script_selectPrevParagraphOrIncreaseFontSize(self, gesture):
+		if _get_setting("enableParagraphSelection", True):
+			self._selectByParagraph(-1)
+		else:
+			gesture.send()
+			self._scheduleActionAnnouncement(self._announceFontSize, delay_ms=100)
 
 	@script(
 		gesture="kb:control+shift+downArrow",
-		description="Yazı tipi boyutunu küçültür ve yeni boyutu bildirir",
+		description=(
+			"Açıksa sonraki paragrafa kadar metni seçer; kapalıysa "
+			"yazı tipi boyutunu küçültür"
+		),
 		category=_SCRIPT_CATEGORY,
 	)
-	def script_decreaseFontSize(self, gesture):
-		gesture.send()
-		self._scheduleActionAnnouncement(self._announceFontSize)
+	def script_selectNextParagraphOrDecreaseFontSize(self, gesture):
+		if _get_setting("enableParagraphSelection", True):
+			self._selectByParagraph(1)
+		else:
+			gesture.send()
+			self._scheduleActionAnnouncement(self._announceFontSize, delay_ms=100)
+
+	@script(
+		gestures=["kb:control+shift+<", "kb:control+ü", "kb:control+]", "kb:control+shift+."],
+		description="Word uyumlu kısayollarla yazı tipi boyutunu büyütür",
+		category=_SCRIPT_CATEGORY,
+	)
+	def script_wordIncreaseFontSize(self, gesture):
+		self._sendUyapFontSizeKey(1)
+
+	@script(
+		gestures=["kb:control+<", "kb:control+ğ", "kb:control+[", "kb:control+shift+,"],
+		description="Word uyumlu kısayollarla yazı tipi boyutunu küçültür",
+		category=_SCRIPT_CATEGORY,
+	)
+	def script_wordDecreaseFontSize(self, gesture):
+		self._sendUyapFontSizeKey(-1)
 
 	@script(
 		gesture="kb:shift+f3",

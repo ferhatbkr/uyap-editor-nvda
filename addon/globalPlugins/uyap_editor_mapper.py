@@ -15,6 +15,7 @@ UYAP_MODULE_NAME = "uyap_editor"
 _CONF_SECTION = "uyapEditor"
 _CONF_SPEC = {
 	"enableParagraphNavigation": "boolean(default=True)",
+	"enableParagraphSelection": "boolean(default=True)",
 	"useWordAlignmentShortcuts": "boolean(default=True)",
 	"useMetricMeasurements": "boolean(default=True)",
 }
@@ -57,6 +58,20 @@ class UyapEditorSettingsPanel(settingsDialogs.SettingsPanel):
 			),
 			conf_key="enableParagraphNavigation",
 		)
+		self.paragraphSelectCheckBox = self._addCheckBoxWithNote(
+			sHelper,
+			label=(
+				"Kontrol+Shift+Yukarı/Aşağı ile paragraf paragraf "
+				"metin seçimini etkinleştir"
+			),
+			note=(
+				"Bu seçenek açıkken UYAP'ın yazı boyutu kısayolları "
+				"(Ctrl+Shift+Yukarı/Aşağı) yerine Word uyumlu Ctrl+Ü / Ctrl+Ğ, "
+				"Ctrl+Shift+< / Ctrl+< ve Ctrl+] / Ctrl+[ kısayolları kullanılır. "
+				"Kapatıldığında Ctrl+Shift+Yukarı/Aşağı tekrar UYAP'a bırakılır."
+			),
+			conf_key="enableParagraphSelection",
+		)
 		self.wordAlignCheckBox = self._addCheckBoxWithNote(
 			sHelper,
 			label="Microsoft Word'ün varsayılan hizalama kısayollarını kullan",
@@ -84,6 +99,7 @@ class UyapEditorSettingsPanel(settingsDialogs.SettingsPanel):
 		_ensure_config_spec()
 		conf = config.conf[_CONF_SECTION]
 		conf["enableParagraphNavigation"] = self.paragraphNavCheckBox.IsChecked()
+		conf["enableParagraphSelection"] = self.paragraphSelectCheckBox.IsChecked()
 		conf["useWordAlignmentShortcuts"] = self.wordAlignCheckBox.IsChecked()
 		conf["useMetricMeasurements"] = self.metricCheckBox.IsChecked()
 
