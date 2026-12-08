@@ -32,6 +32,7 @@ _CONF_DEFAULTS = {
 	"enableParagraphSelection": True,
 	"useWordAlignmentShortcuts": True,
 	"useMetricMeasurements": True,
+	"promptClassicViewOnRibbon": True,
 }
 
 _SKIP_STATUS_ROLES = frozenset(
@@ -101,6 +102,7 @@ def _get_setting(key, default=True):
 				"enableParagraphSelection": "boolean(default=True)",
 				"useWordAlignmentShortcuts": "boolean(default=True)",
 				"useMetricMeasurements": "boolean(default=True)",
+				"promptClassicViewOnRibbon": "boolean(default=True)",
 			}
 		return bool(config.conf[_CONF_SECTION][key])
 	except Exception:
@@ -483,6 +485,120 @@ def _format_gallery_item_label(header_title, raw_name, index, total):
 	else:
 		label = f"Stil {index + 1}"
 	return (label, f"{label}, {index + 1} / {total}")
+
+
+def _parent_menu_has_checkbox_jc(jc):
+	"""JABContext üst menüsünde en az bir check box alt öğesi olup olmadığını döndürür."""
+	if jc is None:
+		return False
+	try:
+		p_jc = jc.getAccessibleParentFromContext()
+		if p_jc is None:
+			return False
+		p_info = p_jc.getAccessibleContextInfo()
+		if p_info is None:
+			return False
+		if getattr(p_info, "role_en_US", None) not in ("menu", "popup menu"):
+			return False
+		cc = getattr(p_info, "childrenCount", 0) or 0
+		if not (1 <= cc <= 40):
+			return False
+		for i in range(int(cc)):
+			try:
+				c_jc = p_jc.getAccessibleChildFromContext(i)
+				if c_jc is None:
+					continue
+				c_info = c_jc.getAccessibleContextInfo()
+				if c_info is not None and getattr(c_info, "role_en_US", None) == "check box":
+					return True
+			except Exception:
+				continue
+	except Exception:
+		return False
+	return False
+
+
+def _compute_menu_checkbox_step(items_meta, real_idx, virtual_idx, direction):
+	"""Onay kutulu menüde yön tuşu adımını hesaplar: ('virtual_checkbox'|'restore_real'|'passthrough', target_idx)."""
+	n = len(items_meta)
+	if n <= 0 or real_idx is None:
+		return ("passthrough", None)
+	cur = virtual_idx if virtual_idx is not None else real_idx
+	step = 1 if direction > 0 else -1
+	target_idx = None
+	for off in range(1, n + 1):
+		idx = (cur + step * off) % n
+		role_kind, is_enabled = items_meta[idx]
+		if role_kind in ("menuitem", "checkbox") and is_enabled:
+			target_idx = idx
+			break
+	if target_idx is None:
+		return ("passthrough", None)
+	target_kind, _ = items_meta[target_idx]
+	if target_kind == "checkbox":
+		return ("virtual_checkbox", target_idx)
+	if virtual_idx is not None and target_idx == real_idx:
+		return ("restore_real", real_idx)
+	return ("passthrough", target_idx)
+
+
+def _format_menu_checkbox_announcement(name, checked, include_role=True):
+	"""Menüdeki onay kutusu öğesi için Türkçe NVDA seslendirme metnini üretir."""
+	clean = (name or "").strip() or "Onay kutusu"
+	state_txt = "işaretli" if checked else "işaretli değil"
+	if include_role:
+		return f"{clean}, onay kutusu, {state_txt}"
+	return f"{clean}, {state_txt}"
+
+
+def _show_yes_no_dialog(title, message, on_yes):
+	"""NVDA GUI iş parçacığında Evet/Hayır onay penceresi gösterir."""
+	try:
+		import gui
+		import wx
+	except Exception:
+		return
+
+	def _open():
+		confirmed = False
+		try:
+			from gui.message import DefaultButtonSet, MessageDialog, ReturnCode
+
+			dlg = MessageDialog(
+				gui.mainFrame,
+				message,
+				title,
+				buttons=DefaultButtonSet.YES_NO,
+			)
+			gui.mainFrame.prePopup()
+			try:
+				confirmed = dlg.ShowModal() == ReturnCode.YES
+			finally:
+				gui.mainFrame.postPopup()
+				try:
+					dlg.Destroy()
+				except Exception:
+					pass
+		except Exception:
+			dlg = wx.MessageDialog(
+				gui.mainFrame,
+				message,
+				title,
+				wx.YES_NO | wx.ICON_QUESTION | wx.STAY_ON_TOP,
+			)
+			gui.mainFrame.prePopup()
+			try:
+				confirmed = dlg.ShowModal() == wx.ID_YES
+			finally:
+				gui.mainFrame.postPopup()
+				try:
+					dlg.Destroy()
+				except Exception:
+					pass
+		if confirmed and callable(on_yes):
+			on_yes()
+
+	wx.CallAfter(_open)
 
 
 def _format_left_position_tr(left_cm):
@@ -2284,6 +2400,186 @@ class UyapLibraryPopupDialog(NVDAObject):
 				pass
 
 
+class UyapMenuWithCheckBoxesItem(NVDAObject):
+	"""İçinde CHECKBOX barındıran UYAP menülerinde ok tuşlarıyla onay kutularına da erişim sağlar."""
+
+	def _getSiblingsAndMeta(self):
+		parent = getattr(self, "parent", None)
+		if parent is None:
+			return ([], None, [])
+		try:
+			children = getattr(parent, "children", None) or []
+		except Exception:
+			return ([], None, [])
+
+		real_idx = None
+		for idx, ch in enumerate(children):
+			if ch == self:
+				real_idx = idx
+				break
+		if real_idx is None:
+			my_role = getattr(self, "role", None)
+			my_name = (getattr(self, "name", None) or "").strip()
+			for idx, ch in enumerate(children):
+				try:
+					if (
+						getattr(ch, "role", None) == my_role
+						and (getattr(ch, "name", None) or "").strip() == my_name
+					):
+						real_idx = idx
+						break
+				except Exception:
+					continue
+
+		items_meta = []
+		for ch in children:
+			try:
+				role = getattr(ch, "role", None)
+				states = getattr(ch, "states", None) or set()
+				is_enabled = controlTypes.State.UNAVAILABLE not in states
+				if role in (controlTypes.Role.MENUITEM, controlTypes.Role.MENU):
+					kind = "menuitem"
+				elif role == controlTypes.Role.CHECKBOX:
+					kind = "checkbox"
+				else:
+					kind = "other"
+				items_meta.append((kind, is_enabled))
+			except Exception:
+				items_meta.append(("other", False))
+
+		return (children, real_idx, items_meta)
+
+	def _stepMenu(self, gesture, direction):
+		am = getattr(self, "appModule", None)
+		children, real_idx, items_meta = self._getSiblingsAndMeta()
+		if (
+			real_idx is None
+			or not any(kind == "checkbox" and enabled for kind, enabled in items_meta)
+		):
+			if am is not None and hasattr(am, "_clearVirtualMenuCheckBox"):
+				am._clearVirtualMenuCheckBox()
+			gesture.send()
+			return
+
+		virtual_idx = getattr(am, "_virtualMenuCheckBoxIndex", None) if am is not None else None
+		if (
+			am is not None
+			and getattr(am, "_virtualMenuOwner", None) != self
+		):
+			virtual_idx = None
+
+		action, target_idx = _compute_menu_checkbox_step(
+			items_meta,
+			real_idx,
+			virtual_idx,
+			direction,
+		)
+		if action == "virtual_checkbox" and target_idx is not None:
+			cb = children[target_idx]
+			if am is not None:
+				am._virtualMenuCheckBox = cb
+				am._virtualMenuCheckBoxIndex = target_idx
+				am._virtualMenuOwner = self
+			checked = controlTypes.State.CHECKED in (getattr(cb, "states", None) or set())
+			ui.message(
+				_format_menu_checkbox_announcement(
+					getattr(cb, "name", None),
+					checked,
+					include_role=True,
+				)
+			)
+			return
+
+		if action == "restore_real":
+			if am is not None and hasattr(am, "_clearVirtualMenuCheckBox"):
+				am._clearVirtualMenuCheckBox()
+			try:
+				speech.speakObject(self, reason=controlTypes.OutputReason.FOCUS)
+			except Exception:
+				nm = (getattr(self, "name", None) or "").strip()
+				if nm:
+					ui.message(nm)
+			return
+
+		if am is not None and hasattr(am, "_clearVirtualMenuCheckBox"):
+			am._clearVirtualMenuCheckBox()
+		gesture.send()
+
+	@script(
+		gesture="kb:downArrow",
+		description="Menüde gömülü onay kutularını atlamadan sonraki öğeye geçer",
+		category=_SCRIPT_CATEGORY,
+	)
+	def script_moveDownMenu(self, gesture):
+		self._stepMenu(gesture, 1)
+
+	@script(
+		gesture="kb:upArrow",
+		description="Menüde gömülü onay kutularını atlamadan önceki öğeye geçer",
+		category=_SCRIPT_CATEGORY,
+	)
+	def script_moveUpMenu(self, gesture):
+		self._stepMenu(gesture, -1)
+
+	@script(
+		gestures=["kb:enter", "kb:numpadEnter", "kb:space"],
+		description="Seçili menü onay kutusunu işaretler/kaldırır veya menü öğesini çalıştırır",
+		category=_SCRIPT_CATEGORY,
+	)
+	def script_activateOrToggle(self, gesture):
+		am = getattr(self, "appModule", None)
+		cb = (
+			getattr(am, "_virtualMenuCheckBox", None)
+			if am is not None and getattr(am, "_virtualMenuOwner", None) == self
+			else None
+		)
+		if cb is not None:
+			cb_name = getattr(cb, "name", None) or ""
+			try:
+				cb.doAction()
+			except Exception as e:
+				logHandler.log.warning(f"UYAP menü onay kutusu değiştirilemedi: {e!r}")
+				return
+			if am is not None and "klasik" in cb_name.replace("İ", "i").replace("I", "ı").lower():
+				am._cachedStatusBar = None
+				am._cachedStatusBarHwnd = None
+				am._cachedToolbars = None
+				am._cachedToolbarsHwnd = None
+
+			def _announce_toggled():
+				try:
+					checked = controlTypes.State.CHECKED in (
+						getattr(cb, "states", None) or set()
+					)
+				except Exception:
+					return
+				ui.message(
+					_format_menu_checkbox_announcement(
+						cb_name,
+						checked,
+						include_role=False,
+					)
+				)
+
+			try:
+				core.callLater(80, _announce_toggled)
+			except Exception:
+				_announce_toggled()
+			return
+		gesture.send()
+
+	@script(
+		gestures=["kb:leftArrow", "kb:rightArrow", "kb:escape"],
+		description="Menü onay kutusu sanal odağını temizleyip menü gezinmesini sürdürür",
+		category=_SCRIPT_CATEGORY,
+	)
+	def script_clearVirtualAndPass(self, gesture):
+		am = getattr(self, "appModule", None)
+		if am is not None and hasattr(am, "_clearVirtualMenuCheckBox"):
+			am._clearVirtualMenuCheckBox()
+		gesture.send()
+
+
 class AppModule(appModuleHandler.AppModule):
 	"""UYAP Doküman Editörü için NVDA AppModule sınıfı."""
 
@@ -2296,9 +2592,175 @@ class AppModule(appModuleHandler.AppModule):
 		self._lastContextPopup = None
 		self._lastContextMenuItem = None
 		self._lastContextMenuHwnd = None
+		self._virtualMenuCheckBox = None
+		self._virtualMenuCheckBoxIndex = None
+		self._virtualMenuOwner = None
+		self._checkedClassicViewHwnds = set()
+
+	def _clearVirtualMenuCheckBox(self):
+		self._virtualMenuCheckBox = None
+		self._virtualMenuCheckBoxIndex = None
+		self._virtualMenuOwner = None
+
+	def _findMenuBar(self, fg=None):
+		if fg is None:
+			fg = api.getForegroundObject()
+		if fg is None:
+			return None
+		visited = [0]
+
+		def _walk(node, depth):
+			if node is None or depth > 4 or visited[0] >= 40:
+				return None
+			visited[0] += 1
+			role = getattr(node, "role", None)
+			if role == controlTypes.Role.MENUBAR:
+				return node
+			if depth > 0 and role not in (
+				controlTypes.Role.PANEL,
+				getattr(controlTypes.Role, "ROOTPANE", None),
+				getattr(controlTypes.Role, "LAYEREDPANE", None),
+				getattr(controlTypes.Role, "PANE", None),
+			):
+				return None
+			try:
+				children = getattr(node, "children", None) or []
+			except Exception:
+				return None
+			for ch in children:
+				found = _walk(ch, depth + 1)
+				if found is not None:
+					return found
+			return None
+
+		return _walk(fg, 0)
+
+	def findClassicViewCheckBox(self, fg=None):
+		"""MENUBAR > Görünüm altındaki 'Klasik görünüme geç' onay kutusunu döndürür."""
+		menubar = self._findMenuBar(fg=fg)
+		if menubar is None:
+			return (None, None)
+		try:
+			menus = getattr(menubar, "children", None) or []
+		except Exception:
+			return (menubar, None)
+		view_menu = None
+		for m in menus:
+			try:
+				nm = (getattr(m, "name", None) or "").replace("İ", "i").replace("I", "ı").lower()
+				if "görünüm" in nm:
+					view_menu = m
+					break
+			except Exception:
+				continue
+		if view_menu is None:
+			return (menubar, None)
+		try:
+			for ch in getattr(view_menu, "children", None) or []:
+				if getattr(ch, "role", None) != controlTypes.Role.CHECKBOX:
+					continue
+				nm = (getattr(ch, "name", None) or "").replace("İ", "i").replace("I", "ı").lower()
+				if "klasik" in nm:
+					return (menubar, ch)
+		except Exception:
+			pass
+		return (menubar, None)
+
+	def isClassicViewEnabled(self, fg=None):
+		"""'Klasik görünüme geç' onay kutusunun işaretli olup olmadığını döndürür."""
+		_, cb = self.findClassicViewCheckBox(fg=fg)
+		if cb is None:
+			return None
+		return controlTypes.State.CHECKED in (getattr(cb, "states", None) or set())
+
+	def toggleClassicView(self, desired_state=None, fg=None):
+		"""Klasik menü görünümü ile Ribbon görünümü arasında geçiş yapar."""
+		menubar, cb = self.findClassicViewCheckBox(fg=fg)
+		if cb is None:
+			ui.message("Klasik görünüm seçeneği bulunamadı")
+			return False
+		was_checked = controlTypes.State.CHECKED in (getattr(cb, "states", None) or set())
+		if desired_state is not None and was_checked == bool(desired_state):
+			ui.message(
+				"Klasik görünüm zaten açık"
+				if was_checked
+				else "Ribbon görünümü zaten açık"
+			)
+			return True
+		try:
+			cb.doAction()
+		except Exception as e:
+			logHandler.log.warning(f"UYAP klasik görünüm geçişi başarısız: {e!r}")
+			ui.message("Görünüm değiştirilemedi")
+			return False
+
+		self._cachedStatusBar = None
+		self._cachedStatusBarHwnd = None
+		self._cachedToolbars = None
+		self._cachedToolbarsHwnd = None
+
+		def _announce_result():
+			try:
+				checked_after = controlTypes.State.CHECKED in (
+					getattr(cb, "states", None) or set()
+				)
+				menubar_visible = (
+					menubar is not None
+					and controlTypes.State.INVISIBLE
+					not in (getattr(menubar, "states", None) or set())
+				)
+			except Exception:
+				return
+			if checked_after:
+				if menubar_visible:
+					ui.message("Klasik görünüm açıldı")
+				else:
+					ui.message("Klasik görünüm işaretlendi; etkinleşmezse editörü yeniden başlatın")
+			else:
+				ui.message("Ribbon görünümüne geçildi")
+
+		try:
+			core.callLater(200, _announce_result)
+		except Exception:
+			_announce_result()
+		return True
+
+	def _checkAndPromptClassicView(self, hwnd):
+		try:
+			fg = api.getForegroundObject()
+		except Exception:
+			fg = None
+		if fg is None or getattr(fg, "processID", None) != self.processID:
+			return
+		fg_hwnd = getattr(fg, "windowHandle", None)
+		if fg_hwnd is not None and fg_hwnd != hwnd:
+			return
+		if self.isClassicViewEnabled(fg=fg) is False:
+			_show_yes_no_dialog(
+				title="UYAP Doküman Editörü - Klasik Görünüm",
+				message=(
+					"UYAP Doküman Editörü şu an ekran okuyucuyla erişilemeyen Ribbon görünümünde açık.\n\n"
+					"Klasik menü görünümüne geçmek ister misiniz?\n"
+					"(İstediğiniz zaman NVDA+Alt+K kısayoluyla da geçiş yapabilirsiniz.)"
+				),
+				on_yes=lambda: core.callLater(
+					100,
+					lambda: self.toggleClassicView(desired_state=True),
+				),
+			)
+
+	@script(
+		gesture="kb:NVDA+alt+k",
+		description="Klasik menü ile Ribbon görünümü arasında geçiş yapar",
+		category=_SCRIPT_CATEGORY,
+	)
+	def script_toggleClassicView(self, gesture):
+		self.toggleClassicView()
 
 	def event_gainFocus(self, obj, nextHandler):
 		try:
+			if obj != getattr(self, "_virtualMenuOwner", None):
+				self._clearVirtualMenuCheckBox()
 			role = getattr(obj, "role", None)
 			if role in (controlTypes.Role.MENUITEM, controlTypes.Role.MENU):
 				parent = getattr(obj, "parent", None)
@@ -2314,6 +2776,20 @@ class AppModule(appModuleHandler.AppModule):
 				obj._galleryRows = []
 				obj._galleryIndex = 0
 				obj._inGallery = not obj._hasLiveParentPopup()
+			elif isinstance(obj, UyapDocumentEditor) and _get_setting(
+				"promptClassicViewOnRibbon",
+				True,
+			):
+				fg = api.getForegroundObject()
+				hwnd = (
+					getattr(fg, "windowHandle", None) if fg is not None else None
+				) or getattr(obj, "windowHandle", None)
+				if hwnd and hwnd not in self._checkedClassicViewHwnds:
+					self._checkedClassicViewHwnds.add(hwnd)
+					core.callLater(
+						600,
+						lambda h=hwnd: self._checkAndPromptClassicView(h),
+					)
 		except Exception:
 			pass
 		nextHandler()
@@ -2524,6 +3000,13 @@ class AppModule(appModuleHandler.AppModule):
 				and _get_library_popup_header_jc(jc)
 			):
 				clsList.insert(0, UyapLibraryPopupDialog)
+				return
+
+			if (
+				role == controlTypes.Role.MENUITEM
+				and _parent_menu_has_checkbox_jc(jc)
+			):
+				clsList.insert(0, UyapMenuWithCheckBoxesItem)
 				return
 
 			if role == controlTypes.Role.PANEL and _is_layered_pane_jc(jc):

@@ -18,6 +18,7 @@ _CONF_SPEC = {
 	"enableParagraphSelection": "boolean(default=True)",
 	"useWordAlignmentShortcuts": "boolean(default=True)",
 	"useMetricMeasurements": "boolean(default=True)",
+	"promptClassicViewOnRibbon": "boolean(default=True)",
 }
 
 
@@ -94,6 +95,17 @@ class UyapEditorSettingsPanel(settingsDialogs.SettingsPanel):
 			),
 			conf_key="useMetricMeasurements",
 		)
+		self.ribbonPromptCheckBox = self._addCheckBoxWithNote(
+			sHelper,
+			label="Ribbon görünümü algılandığında klasik menüye geçmeyi öner",
+			note=(
+				"UYAP Doküman Editörü ekran okuyucuyla erişilemeyen Ribbon "
+				"görünümünde açıldığında klasik menüye geçmek isteyip "
+				"istemediğinizi sorar. İstediğiniz zaman NVDA+Alt+K ile de "
+				"geçiş yapabilirsiniz."
+			),
+			conf_key="promptClassicViewOnRibbon",
+		)
 
 	def onSave(self):
 		_ensure_config_spec()
@@ -102,6 +114,7 @@ class UyapEditorSettingsPanel(settingsDialogs.SettingsPanel):
 		conf["enableParagraphSelection"] = self.paragraphSelectCheckBox.IsChecked()
 		conf["useWordAlignmentShortcuts"] = self.wordAlignCheckBox.IsChecked()
 		conf["useMetricMeasurements"] = self.metricCheckBox.IsChecked()
+		conf["promptClassicViewOnRibbon"] = self.ribbonPromptCheckBox.IsChecked()
 
 
 class GlobalPlugin(globalPluginHandler.GlobalPlugin):
