@@ -98,12 +98,13 @@ def _get_setting(key, default=True):
 	try:
 		if _CONF_SECTION not in config.conf.spec:
 			config.conf.spec[_CONF_SECTION] = {
-				"enableParagraphNavigation": "boolean(default=True)",
-				"enableParagraphSelection": "boolean(default=True)",
-				"useWordAlignmentShortcuts": "boolean(default=True)",
-				"useMetricMeasurements": "boolean(default=True)",
-				"promptClassicViewOnRibbon": "boolean(default=True)",
+				k: f"boolean(default={bool(v)})" for k, v in _CONF_DEFAULTS.items()
 			}
+		else:
+			spec_sec = config.conf.spec[_CONF_SECTION]
+			for k, v in _CONF_DEFAULTS.items():
+				if k not in spec_sec:
+					spec_sec[k] = f"boolean(default={bool(v)})"
 		return bool(config.conf[_CONF_SECTION][key])
 	except Exception:
 		return _CONF_DEFAULTS.get(key, default)
@@ -599,6 +600,18 @@ def _show_yes_no_dialog(title, message, on_yes):
 			on_yes()
 
 	wx.CallAfter(_open)
+
+
+def _hover_location(loc):
+	"""Fare imlecini verilen dikdörtgenin merkezine taşıyıp MOVE olayı gönderir."""
+	cx = int(loc.left + loc.width // 2)
+	cy = int(loc.top + loc.height // 2)
+	winUser.setCursorPos(cx - 2, cy)
+	winUser.setCursorPos(cx, cy)
+	try:
+		winUser.mouse_event(getattr(winUser, "MOUSEEVENTF_MOVE", 0x0001), 0, 0, 0, 0)
+	except Exception:
+		pass
 
 
 def _format_left_position_tr(left_cm):
@@ -2088,14 +2101,7 @@ class UyapLibraryPopupDialog(NVDAObject):
 		return ""
 
 	def _hoverLocation(self, loc):
-		cx = int(loc.left + loc.width // 2)
-		cy = int(loc.top + loc.height // 2)
-		winUser.setCursorPos(cx - 2, cy)
-		winUser.setCursorPos(cx, cy)
-		try:
-			winUser.mouse_event(getattr(winUser, "MOUSEEVENTF_MOVE", 0x0001), 0, 0, 0, 0)
-		except Exception:
-			pass
+		_hover_location(loc)
 
 	def _navigateParentPopup(self, direction):
 		popup = self._getParentPopup()
@@ -2503,6 +2509,17 @@ class UyapMenuWithCheckBoxesItem(NVDAObject):
 
 		if am is not None and hasattr(am, "_clearVirtualMenuCheckBox"):
 			am._clearVirtualMenuCheckBox()
+		if virtual_idx is not None and target_idx is not None:
+			target_loc = getattr(children[target_idx], "location", None)
+			if (
+				target_loc is not None
+				and target_loc.width > 0
+				and target_loc.height > 0
+				and target_loc.left > -10000
+				and target_loc.top > -10000
+			):
+				_hover_location(target_loc)
+				return
 		gesture.send()
 
 	@script(

@@ -26,6 +26,11 @@ def _ensure_config_spec():
 	"""uyapEditor yapılandırma bölümünün NVDA ayar şemasında tanımlı olmasını sağlar."""
 	if _CONF_SECTION not in config.conf.spec:
 		config.conf.spec[_CONF_SECTION] = dict(_CONF_SPEC)
+	else:
+		spec_sec = config.conf.spec[_CONF_SECTION]
+		for k, v in _CONF_SPEC.items():
+			if k not in spec_sec:
+				spec_sec[k] = v
 
 
 _ensure_config_spec()
@@ -38,7 +43,11 @@ class UyapEditorSettingsPanel(settingsDialogs.SettingsPanel):
 
 	def _addCheckBoxWithNote(self, sHelper, label, note, conf_key):
 		cb = sHelper.addItem(wx.CheckBox(self, label=label))
-		cb.SetValue(bool(config.conf[_CONF_SECTION][conf_key]))
+		try:
+			val = bool(config.conf[_CONF_SECTION][conf_key])
+		except KeyError:
+			val = True
+		cb.SetValue(val)
 		desc = sHelper.addItem(wx.StaticText(self, label=note))
 		desc.Wrap(500)
 		return cb
