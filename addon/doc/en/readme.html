@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>UYAP Document Editor Enhancements - NVDA Add-on</title>
+  <style>
+    body {
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      line-height: 1.6;
+      max-width: 900px;
+      margin: 2rem auto;
+      padding: 0 1.25rem;
+      color: #1f2937;
+      background: #ffffff;
+    }
+    h1, h2, h3 {
+      color: #111827;
+      margin-top: 1.75rem;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 1rem 0 1.5rem;
+    }
+    th, td {
+      border: 1px solid #d1d5db;
+      padding: 0.6rem 0.75rem;
+      text-align: left;
+      vertical-align: top;
+    }
+    th {
+      background: #f3f4f6;
+      font-weight: 600;
+    }
+    code, kbd {
+      background: #f3f4f6;
+      padding: 0.1rem 0.35rem;
+      border-radius: 4px;
+      font-family: Consolas, "Courier New", monospace;
+      font-size: 0.92em;
+    }
+    .note {
+      border-left: 4px solid #2563eb;
+      background: #eff6ff;
+      padding: 0.75rem 1rem;
+      margin: 1rem 0;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>UYAP Doküman Editörü İyileştirmeleri (UYAP Document Editor Enhancements)</h1>
+    <p>
+      <strong>Version:</strong> 1.0.0<br>
+      <strong>Author:</strong> Av. Ferhat Bakıroğlu &lt;<a href="mailto:audivisplayer@gmail.com">audivisplayer@gmail.com</a>&gt;<br>
+      <strong>Compatibility:</strong> NVDA 2024.1 and later (tested with NVDA 2026.3.2)<br>
+      <strong>License:</strong> Apache License 2.0
+    </p>
+  </header>
+
+  <main>
+    <section>
+      <h2>Overview</h2>
+      <p>
+        This NVDA add-on improves the accessibility and editing workflow of the Java Access Bridge (JAB) based
+        <strong>UYAP Doküman Editörü</strong> application, aligning common navigation and formatting shortcuts with Microsoft Word.
+      </p>
+      <ul>
+        <li>Maps the application executable/process name containing spaces and Turkish characters to the <code>uyap_editor</code> app module.</li>
+        <li>Reads the status bar (<code>NVDA+End</code> / <code>NVDA+Shift+End</code>) and places the <code>MENUBAR</code> first in object navigation.</li>
+        <li>Opens the context menu at the caret position (<code>Applications</code> / <code>Shift+F10</code>).</li>
+        <li>Fixes focus lock inside the context menu <em>Bullets</em> and <em>Numbering</em> library popups and provides keyboard gallery navigation.</li>
+        <li>Reports caret position in centimeters (<code>Tab</code>, <code>Shift+Tab</code>, <code>NVDA+Delete</code>) and announces automatic page changes.</li>
+        <li>Adds Word-style paragraph navigation, paragraph selection, alignment shortcuts, font size shortcuts, formatting speech feedback, and enhanced <code>NVDA+F</code> formatting reporting.</li>
+        <li>Detects inaccessible Ribbon mode on startup and provides a portable Classic View toggle via <code>NVDA+Alt+K</code>.</li>
+        <li>Includes a dedicated settings category under NVDA Preferences &gt; Settings.</li>
+      </ul>
+    </section>
+
+    <section>
+      <h2>Classic View vs. Ribbon Mode</h2>
+      <p>
+        Controls in UYAP Document Editor's Ribbon UI are not exposed in the Java Access Bridge accessibility tree.
+        When Ribbon mode is detected on startup, the add-on can prompt to switch to Classic View. You can also toggle
+        between Classic View and Ribbon mode at any time with <code>NVDA+Alt+K</code>.
+      </p>
+      <div class="note">
+        Toggling updates the <code>classicMenu</code> property in <code>~/.uki/acilisDegerleri.xml</code> and protects it
+        on app exit so UYAP does not overwrite the setting. Restart UYAP Document Editor for the view change to take effect.
+      </div>
+    </section>
+
+    <section>
+      <h2>Keyboard Shortcuts</h2>
+      <table>
+        <thead>
+          <tr>
+            <th scope="col">Shortcut</th>
+            <th scope="col">Action</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><kbd>NVDA+End</kbd> / <kbd>NVDA+Shift+End</kbd></td>
+            <td>Reads the UYAP status bar.</td>
+          </tr>
+          <tr>
+            <td><kbd>NVDA+Delete</kbd></td>
+            <td>Announces caret distance from the left and top page margins in centimeters (when metric measurements are enabled).</td>
+          </tr>
+          <tr>
+            <td><kbd>NVDA+F</kbd></td>
+            <td>Reports formatting information including alignment and indentation.</td>
+          </tr>
+          <tr>
+            <td><kbd>NVDA+Alt+K</kbd></td>
+            <td>Toggles Classic View vs. Ribbon mode in <code>~/.uki/acilisDegerleri.xml</code> (requires restarting UYAP).</td>
+          </tr>
+          <tr>
+            <td><kbd>Tab</kbd> / <kbd>Shift+Tab</kbd></td>
+            <td>Inserts/moves tab and announces horizontal position in centimeters (when metric measurements are enabled).</td>
+          </tr>
+          <tr>
+            <td><kbd>Ctrl+Up</kbd> / <kbd>Ctrl+Down</kbd></td>
+            <td>Moves to paragraph start, previous, or next paragraph and reads it (configurable in Settings).</td>
+          </tr>
+          <tr>
+            <td><kbd>Ctrl+Shift+Up</kbd> / <kbd>Ctrl+Shift+Down</kbd></td>
+            <td>Selects text paragraph by paragraph when enabled, or passes through to UYAP font-size shortcuts when disabled.</td>
+          </tr>
+          <tr>
+            <td><kbd>Ctrl+Ü</kbd> / <kbd>Ctrl+Ğ</kbd>, <kbd>Ctrl+Shift+&lt;</kbd> / <kbd>Ctrl+&lt;</kbd>, <kbd>Ctrl+]</kbd> / <kbd>Ctrl+[</kbd>, <kbd>Ctrl+Shift+.</kbd> / <kbd>Ctrl+Shift+,</kbd></td>
+            <td>Increases or decreases font size using Word-compatible shortcuts and announces the new size.</td>
+          </tr>
+          <tr>
+            <td><kbd>Ctrl+K</kbd>, <kbd>Ctrl+T</kbd>, <kbd>Ctrl+Shift+A</kbd>, <kbd>Shift+F3</kbd>, <kbd>Ctrl+Shift+Q</kbd>, <kbd>Ctrl+Shift+I</kbd>, <kbd>Ctrl+Shift+B</kbd>, <kbd>Ctrl+W</kbd>, <kbd>Ctrl+S</kbd></td>
+            <td>Reports bold, italic, underline, case cycling, first-line/hanging indent, format copy, formatting marks toggle, and document save confirmations.</td>
+          </tr>
+          <tr>
+            <td><kbd>Ctrl+L</kbd>, <kbd>Ctrl+E</kbd>, <kbd>Ctrl+R</kbd>, <kbd>Ctrl+J</kbd></td>
+            <td>Aligns left, center, right, or justify when Word alignment shortcuts are enabled; otherwise passes through to UYAP.</td>
+          </tr>
+          <tr>
+            <td><kbd>Ctrl+Alt+L</kbd>, <kbd>Ctrl+Alt+E</kbd>, <kbd>Ctrl+Alt+R</kbd>, <kbd>Ctrl+Alt+J</kbd></td>
+            <td>Always aligns left, center, right, or justify regardless of the Word alignment setting.</td>
+          </tr>
+          <tr>
+            <td><kbd>Applications</kbd> / <kbd>Shift+F10</kbd></td>
+            <td>Opens the context menu at the caret position.</td>
+          </tr>
+          <tr>
+            <td>Library Popup (<kbd>Up</kbd>/<kbd>Down</kbd>, <kbd>Right</kbd>/<kbd>Left</kbd>, <kbd>Tab</kbd>/<kbd>Shift+Tab</kbd>, <kbd>Home</kbd>/<kbd>End</kbd>, <kbd>Enter</kbd>/<kbd>Space</kbd>, <kbd>Escape</kbd>)</td>
+            <td>Navigates context menu items past the library popup, enters/browses bullet and numbering gallery styles, applies the selected style, or cleanly closes the menu.</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section>
+      <h2>Settings</h2>
+      <p>
+        Configure options under <strong>NVDA Menu &gt; Preferences &gt; Settings &gt; UYAP Doküman Editörü</strong>:
+      </p>
+      <ul>
+        <li>Enable paragraph navigation with <code>Ctrl+Up/Down</code>.</li>
+        <li>Enable paragraph-by-paragraph selection with <code>Ctrl+Shift+Up/Down</code>.</li>
+        <li>Use Microsoft Word default alignment shortcuts (<code>Ctrl+L/E/R/J</code>).</li>
+        <li>Use metric measurements (cm) for layout and indentation reporting.</li>
+        <li>Prompt to switch to Classic View when Ribbon mode is detected on startup.</li>
+      </ul>
+    </section>
+  </main>
+</body>
+</html>

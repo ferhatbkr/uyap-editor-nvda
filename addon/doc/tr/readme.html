@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>UYAP Doküman Editörü İyileştirmeleri - NVDA Eklentisi</title>
+  <style>
+    body {
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      line-height: 1.6;
+      max-width: 900px;
+      margin: 2rem auto;
+      padding: 0 1.25rem;
+      color: #1f2937;
+      background: #ffffff;
+    }
+    h1, h2, h3 {
+      color: #111827;
+      margin-top: 1.75rem;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 1rem 0 1.5rem;
+    }
+    th, td {
+      border: 1px solid #d1d5db;
+      padding: 0.6rem 0.75rem;
+      text-align: left;
+      vertical-align: top;
+    }
+    th {
+      background: #f3f4f6;
+      font-weight: 600;
+    }
+    code, kbd {
+      background: #f3f4f6;
+      padding: 0.1rem 0.35rem;
+      border-radius: 4px;
+      font-family: Consolas, "Courier New", monospace;
+      font-size: 0.92em;
+    }
+    .note {
+      border-left: 4px solid #2563eb;
+      background: #eff6ff;
+      padding: 0.75rem 1rem;
+      margin: 1rem 0;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>UYAP Doküman Editörü İyileştirmeleri</h1>
+    <p>
+      <strong>Sürüm:</strong> 1.0.0<br>
+      <strong>Geliştirici:</strong> Av. Ferhat Bakıroğlu &lt;<a href="mailto:audivisplayer@gmail.com">audivisplayer@gmail.com</a>&gt;<br>
+      <strong>Uyumluluk:</strong> NVDA 2024.1 ve üzeri (NVDA 2026.3.2 ile test edilmiştir)<br>
+      <strong>Lisans:</strong> Apache License 2.0
+    </p>
+  </header>
+
+  <main>
+    <section>
+      <h2>Genel Bakış</h2>
+      <p>
+        Bu eklenti, Java Access Bridge (JAB) tabanlı <strong>UYAP Doküman Editörü</strong> uygulamasının
+        NVDA ile kullanımını kolaylaştırmak ve Microsoft Word alışkanlıklarına yaklaştırmak için geliştirilmiştir.
+      </p>
+      <ul>
+        <li>Boşluk ve Türkçe karakter içeren uygulama adının ilgili uygulama modülüne otomatik eşlenmesi.</li>
+        <li><strong>Durum çubuğu okuma</strong> (<code>NVDA+End</code> / <code>NVDA+Shift+End</code>) ve nesne dolaşımında üst menünün (<code>MENUBAR</code>) ilk sırada gelmesi.</li>
+        <li>İmleç konumunda sağ tık bağlam menüsü açma (<code>Applications</code> / <code>Shift+F10</code>).</li>
+        <li>Bağlam menüsündeki <em>Madde işaretleri</em> ve <em>Numaralandırma</em> kitaplık pencerelerinde oluşan odak kilitlenmesinin giderilmesi ve kitaplık stilleri arasında klavyeyle gezinme/uygulama.</li>
+        <li><code>Tab</code>, <code>Shift+Tab</code> ve <code>NVDA+Delete</code> ile santimetre (cm) cinsinden konum bildirimi ile otomatik sayfa değişimi bildirimi.</li>
+        <li>Word uyumlu paragraf dolaşımı, paragraf seçimi, hizalama ve yazı boyutu kısayolları.</li>
+        <li>Biçimlendirme kısayollarında sözlü geri bildirim ve <code>NVDA+F</code> için doğru hizalama/girinti okuması.</li>
+        <li>Ribbon arayüzünde açılış algılandığında klasik menü önerisi ve <code>NVDA+Alt+K</code> ile taşınabilir klasik menü geçişi.</li>
+        <li>NVDA Ayarlar penceresi altında yapılandırılabilir seçenekler.</li>
+      </ul>
+    </section>
+
+    <section>
+      <h2>Klasik Görünüm ve Ribbon Notu</h2>
+      <p>
+        UYAP Doküman Editörü'nün Ribbon (şerit) arayüzündeki şerit kontrolleri Java Access Bridge ağacında yer almadığı için
+        ekran okuyucuyla erişilebilir değildir. Eklenti, editör Ribbon modunda açıldığında isterse kullanıcıya klasik menüye geçmeyi
+        önerir. Dilediğiniz zaman <code>NVDA+Alt+K</code> kısayolunu kullanarak klasik menü ile Ribbon görünümü arasında geçiş
+        yapabilirsiniz.
+      </p>
+      <div class="note">
+        Bu işlem kullanıcının <code>~/.uki/acilisDegerleri.xml</code> dosyasındaki <code>classicMenu</code> ayarını günceller ve
+        editör kapatılırken UYAP'ın değişikliği ezmesini önler. Değişikliğin etkili olması için UYAP Doküman Editörü'nü yeniden başlatmanız gerekir.
+      </div>
+    </section>
+
+    <section>
+      <h2>Klavye Kısayolları</h2>
+      <table>
+        <thead>
+          <tr>
+            <th scope="col">Kısayol</th>
+            <th scope="col">İşlev</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><kbd>NVDA+End</kbd> / <kbd>NVDA+Shift+End</kbd></td>
+            <td>UYAP durum çubuğundaki sayfa ve konum bilgilerini okur.</td>
+          </tr>
+          <tr>
+            <td><kbd>NVDA+Delete</kbd></td>
+            <td>İmlecin sayfanın sol ve üst kenarından uzaklığını santimetre (cm) cinsinden okur (metrik ayarı açıksa).</td>
+          </tr>
+          <tr>
+            <td><kbd>NVDA+F</kbd></td>
+            <td>Metnin yazı tipi, hizalama ve girinti dahil biçimlendirme bilgilerini okur.</td>
+          </tr>
+          <tr>
+            <td><kbd>NVDA+Alt+K</kbd></td>
+            <td>Klasik menü ile Ribbon görünümü arasında geçiş yapar (<code>~/.uki/acilisDegerleri.xml</code> güncellenir; yeniden başlatma gerektirir).</td>
+          </tr>
+          <tr>
+            <td><kbd>Tab</kbd> / <kbd>Shift+Tab</kbd></td>
+            <td>Sekme hareketinden sonra imlecin sayfanın sol kenarından santimetre konumunu bildirir (metrik ayarı açıksa).</td>
+          </tr>
+          <tr>
+            <td><kbd>Ctrl+Yukarı</kbd> / <kbd>Ctrl+Aşağı</kbd></td>
+            <td>Paragraf başına, önceki veya sonraki paragrafa gider ve paragrafı okur (Ayarlar'dan kapatılabilir; kapatıldığında <kbd>Shift+F3</kbd> harf modu değişimi yine çalışır).</td>
+          </tr>
+          <tr>
+            <td><kbd>Ctrl+Shift+Yukarı</kbd> / <kbd>Ctrl+Shift+Aşağı</kbd></td>
+            <td>Paragraf paragraf metin seçer ve seçilen metni okur (Ayarlar'dan kapatılabilir; kapatıldığında UYAP'ın yazı boyutu büyütme/küçültme kısayolu çalışır).</td>
+          </tr>
+          <tr>
+            <td><kbd>Ctrl+Ü</kbd> / <kbd>Ctrl+Ğ</kbd>, <kbd>Ctrl+Shift+&lt;</kbd> / <kbd>Ctrl+&lt;</kbd>, <kbd>Ctrl+]</kbd> / <kbd>Ctrl+[</kbd>, <kbd>Ctrl+Shift+.</kbd> / <kbd>Ctrl+Shift+,</kbd></td>
+            <td>Word uyumlu kısayollarla yazı tipi boyutunu büyütür veya küçültür ve yeni boyutu bildirir.</td>
+          </tr>
+          <tr>
+            <td><kbd>Ctrl+K</kbd>, <kbd>Ctrl+T</kbd>, <kbd>Ctrl+Shift+A</kbd></td>
+            <td>Kalın, italik ve altı çizili biçimini değiştirip yeni durumu seslendirir.</td>
+          </tr>
+          <tr>
+            <td><kbd>Shift+F3</kbd></td>
+            <td>Seçili metnin veya sözcüğün harf modunu (küçük/büyük/baş harfler büyük) değiştirir ve yeni modu bildirir.</td>
+          </tr>
+          <tr>
+            <td><kbd>Ctrl+Shift+Q</kbd> / <kbd>Ctrl+Shift+I</kbd></td>
+            <td>İlk satır girintisini veya asılı girintiyi artırır ve güncel girinti ölçüsünü bildirir.</td>
+          </tr>
+          <tr>
+            <td><kbd>Ctrl+Shift+B</kbd></td>
+            <td>Biçimi kopyalar ve bildirir.</td>
+          </tr>
+          <tr>
+            <td><kbd>Ctrl+W</kbd></td>
+            <td>Boşluk ve düzenleme işaretlerini açıp kapatır ve durumu bildirir.</td>
+          </tr>
+          <tr>
+            <td><kbd>Ctrl+S</kbd></td>
+            <td>Belgeyi kaydeder ve kayıt tamamlandığında bildirir.</td>
+          </tr>
+          <tr>
+            <td><kbd>Ctrl+L</kbd>, <kbd>Ctrl+E</kbd>, <kbd>Ctrl+R</kbd>, <kbd>Ctrl+J</kbd></td>
+            <td><em>Word hizalama kısayolları</em> ayarı açıkken sırasıyla sola, ortaya, sağa ve iki yana hizalar (<code>Ctrl+G</code> ve <code>Ctrl+D</code> UYAP kısayolları korunur). Ayar kapalıysa UYAP'ın kendi işlevlerine bırakılır.</td>
+          </tr>
+          <tr>
+            <td><kbd>Ctrl+Alt+L</kbd>, <kbd>Ctrl+Alt+E</kbd>, <kbd>Ctrl+Alt+R</kbd>, <kbd>Ctrl+Alt+J</kbd></td>
+            <td>Word hizalama ayarı kapalı olsa bile her zaman sola, ortaya, sağa ve iki yana hizalama yapar.</td>
+          </tr>
+          <tr>
+            <td><kbd>Applications</kbd> / <kbd>Shift+F10</kbd></td>
+            <td>Belge içinde imleç konumunda sağ tık bağlam menüsünü açar.</td>
+          </tr>
+          <tr>
+            <td>Bağlam menüsü kitaplık penceresi (<kbd>Yukarı</kbd>/<kbd>Aşağı</kbd>, <kbd>Sağ</kbd>/<kbd>Sol</kbd>, <kbd>Tab</kbd>/<kbd>Shift+Tab</kbd>, <kbd>Home</kbd>/<kbd>End</kbd>, <kbd>Enter</kbd>/<kbd>Boşluk</kbd>, <kbd>Escape</kbd>)</td>
+            <td><em>Madde işaretleri</em> veya <em>Numaralandırma</em> alt penceresinde menüde gezinmeyi sürdürür; <kbd>Sağ ok</kbd>, <kbd>Enter</kbd> veya <kbd>Boşluk</kbd> ile stillere girer; <kbd>Sağ</kbd>/<kbd>Sol</kbd>/<kbd>Tab</kbd>/<kbd>Home</kbd>/<kbd>End</kbd> ile stilleri gezer; <kbd>Enter</kbd>/<kbd>Boşluk</kbd> ile uygular; <kbd>Escape</kbd> ile menüyü kapatır.</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section>
+      <h2>NVDA Ayarları</h2>
+      <p>
+        Aşağıdaki ayarlara <strong>NVDA Menüsü &gt; Tercihler &gt; Ayarlar &gt; UYAP Doküman Editörü</strong>
+        bölümünden ulaşabilirsiniz:
+      </p>
+      <ul>
+        <li><strong>Kontrol tuşu ile yukarı ve aşağı yön tuşlarıyla paragraflar arasında dolaşımı etkinleştir:</strong> <kbd>Ctrl+Yukarı/Aşağı</kbd> ile paragraf dolaşımını açar veya kapatır.</li>
+        <li><strong>Kontrol+Shift+Yukarı/Aşağı ile paragraf paragraf metin seçimini etkinleştir:</strong> Seçim açıkken paragraf seçimi yapılır; kapalıyken UYAP yazı tipi boyutu kısayolu kullanılır.</li>
+        <li><strong>Microsoft Word'ün varsayılan hizalama kısayollarını kullan:</strong> <kbd>Ctrl+L/E/R/J</kbd> kısayollarının hizalama mı yoksa UYAP'ın kendi kısayolları (ör. Açıklama Ekle/Sil) mı olacağını belirler.</li>
+        <li><strong>Metnin biçim ve konum bilgisinde metrik ölçüleri kullan:</strong> <kbd>Tab</kbd>, <kbd>NVDA+Delete</kbd> ve girinti bildirimlerinde santimetre (cm) birimini kullanır.</li>
+        <li><strong>Ribbon görünümü algılandığında klasik menüye geçmeyi öner:</strong> Editör Ribbon görünümünde açıldığında klasik görünüme geçiş sorusu gösterilip gösterilmeyeceğini belirler.</li>
+      </ul>
+    </section>
+  </main>
+</body>
+</html>

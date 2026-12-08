@@ -1,0 +1,51 @@
+# UYAP Doküman Editörü İyileştirmeleri (NVDA Eklentisi)
+
+Java Access Bridge (JAB) tabanlı **UYAP Doküman Editörü** uygulaması için erişilebilirlik ve Word uyumlu düzenleme deneyimi sunan NVDA eklentisi.
+
+- **Eklenti kimliği (`name`):** `uyapEditor`
+- **Sürüm:** `1.0.0`
+- **Geliştirici:** Av. Ferhat Bakıroğlu (`audivisplayer@gmail.com`)
+- **Uyumluluk:** NVDA 2024.1 ve üzeri (NVDA 2026.3.2 üzerinde test edilmiştir)
+- **Lisans:** Apache License 2.0 ([LICENSE](LICENSE))
+
+## Özellikler
+
+- **Uygulama modülü eşleme (`uyap_editor_mapper.py`):** Boşluk ve Türkçe karakter içeren `uyap doküman editörü` uygulama adını otomatik olarak `uyap_editor` modülüne bağlar.
+- **Durum çubuğu okuma (`NVDA+End` / `NVDA+Shift+End`):** UYAP durum çubuğu panelindeki güncel sayfa ve konum bilgilerini okur.
+- **Üst menü sırası ve bağlam menüsü:** Nesne dolaşımında `MENUBAR` öğesinin ilk sırada görünmesini sağlar; `Applications` veya `Shift+F10` ile doğrudan imleç konumunda sağ tık bağlam menüsünü açar.
+- **Bağlam menüsü kitaplık erişimi:** *Madde işaretleri* ve *Numaralandırma* alt penceresinin (`SunAwtDialog`) neden olduğu odak kilitlenmesini giderir; stillere klavyeyle girip gezme ve uygulama imkânı verir.
+- **Santimetre (cm) konum ve sayfa bildirimleri:** `Tab` / `Shift+Tab` ile sol kenardan uzaklığı, `NVDA+Delete` ile sol ve üst kenardan uzaklığı santimetre olarak okur; sayfa değiştiğinde `sayfa X` bilgisini otomatik seslendirir.
+- **Paragraf dolaşımı ve seçimi:** `Ctrl+Yukarı/Aşağı` ile paragraflar arasında gezinir ve okur; `Ctrl+Shift+Yukarı/Aşağı` ile paragraf paragraf seçim yapar (ikisi de NVDA Ayarları'ndan kapatılabilir).
+- **Word uyumlu biçimlendirme, hizalama ve `NVDA+F`:** Kalın (`Ctrl+K`), italik (`Ctrl+T`), altı çizili (`Ctrl+Shift+A`), harf modu (`Shift+F3`), yazı boyutu (`Ctrl+Ü/Ğ`, `Ctrl+Shift+</<`, `Ctrl+]/[`, `Ctrl+Shift+./,`), hizalama (`Ctrl+L/E/R/J` ve her zaman açık `Ctrl+Alt+L/E/R/J`), girinti (`Ctrl+Shift+Q/I`), biçim kopyalama (`Ctrl+Shift+B`), boşluk işaretleri (`Ctrl+W`), kaydetme (`Ctrl+S`) bildirimleri ve `NVDA+F` için hizalama/girinti desteği.
+- **Klasik Görünüm algılama ve `NVDA+Alt+K`:** Erişilemeyen Ribbon arayüzünde açılış algılandığında klasik menüye geçmeyi önerebilir; `NVDA+Alt+K` ile taşınabilir olarak `~/.uki/acilisDegerleri.xml` dosyasında `classicMenu` ayarını günceller (uygulamayı yeniden başlatınca etkinleşir).
+
+## Kurulum
+
+### Hazır `.nvda-addon` paketi ile (önerilen)
+1. [Releases](https://github.com/ferhatbkr/uyap-editor-nvda/releases) sayfasından güncel `uyapEditor-<sürüm>.nvda-addon` dosyasını indirin (veya kaynak koddan kendiniz derleyin).
+2. Dosyaya çift tıklayın ya da **NVDA > Araçlar > Eklenti Mağazası / Eklenti Yöneticisi** içinden yükleyin.
+3. NVDA'yı yeniden başlatın.
+
+> **Geliştiriciler için çakışma uyarısı:** Daha önce NVDA `scratchpad` klasörü (`%APPDATA%\nvda\scratchpad`) üzerinden test ediyorsanız, `.nvda-addon` paketini kurduktan sonra aynı dosyaların iki kez yüklenmemesi için `scratchpad` içindeki kopyaları kaldırın veya NVDA geliştirici scratchpad ayarını devre dışı bırakın.
+
+## Kaynak Koddan Paketleme
+
+Ek bir üçüncü parti bağımlılık olmadan yalnızca Python 3 kullanarak `.nvda-addon` paketi oluşturabilirsiniz:
+
+```powershell
+python build_addon.py
+```
+
+Bu komut `addon/manifest.ini` içindeki sürüm bilgisini doğrular, Python dosyalarını sözdizimi/derleme denetiminden geçirir ve `dist/uyapEditor-1.0.0.nvda-addon` paketini üretir. Paketleme yolunu değiştirmek için `--output` parametresini kullanabilirsiniz.
+
+## NVDA Ayarları
+
+**NVDA Menüsü > Tercihler > Ayarlar > UYAP Doküman Editörü** altından şu seçenekleri özelleştirebilirsiniz:
+
+1. `Ctrl+Yukarı/Aşağı` ile paragraf dolaşımı
+2. `Ctrl+Shift+Yukarı/Aşağı` ile paragraf paragraf metin seçimi
+3. Microsoft Word hizalama kısayolları (`Ctrl+L/E/R/J`)
+4. Metrik ölçüler (cm)
+5. Ribbon görünümü algılandığında klasik menüye geçmeyi önerme
+
+Ayrıntılı kısayol tablosu için eklenti içindeki Türkçe yardım belgesine ([`addon/doc/tr/readme.html`](addon/doc/tr/readme.html)) veya İngilizce sürüme ([`addon/doc/en/readme.html`](addon/doc/en/readme.html)) bakabilirsiniz.
