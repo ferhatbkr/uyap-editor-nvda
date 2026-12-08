@@ -340,6 +340,151 @@ def _compute_paragraph_selection_step(
 	return (new_start, new_end, new_anchor)
 
 
+def _is_library_popup_header(text):
+	"""Başlığın madde işareti / numaralandırma kitaplığı penceresine ait olup olmadığını döndürür."""
+	if not text:
+		return False
+	lowered = str(text).replace("İ", "i").replace("I", "ı").lower()
+	return "kitaplığı" in lowered
+
+
+def _get_library_popup_header_jc(jc):
+	"""NVDAObject üretmeden JABContext içinden kitaplık başlığını bulup döndürür."""
+	if jc is None:
+		return None
+	visits = [0]
+
+	def _walk(cur_jc, depth):
+		if cur_jc is None or depth > 5 or visits[0] >= 24:
+			return None
+		visits[0] += 1
+		try:
+			info = cur_jc.getAccessibleContextInfo()
+		except Exception:
+			return None
+		if info is None:
+			return None
+		role_en = getattr(info, "role_en_US", None)
+		name = (getattr(info, "name", None) or "").strip()
+		if role_en == "label" and _is_library_popup_header(name):
+			return name
+		cc = getattr(info, "childrenCount", 0) or 0
+		for i in range(min(int(cc), 12)):
+			if visits[0] >= 24:
+				break
+			try:
+				child_jc = cur_jc.getAccessibleChildFromContext(i)
+			except Exception:
+				continue
+			found = _walk(child_jc, depth + 1)
+			if found:
+				return found
+		return None
+
+	return _walk(jc, 0)
+
+
+def _find_adjacent_menu_item_index(items_meta, current_idx, direction):
+	"""Bağlam menüsünde bir sonraki/önceki etkin menü öğesinin dizinini döndürür."""
+	n = len(items_meta)
+	if n <= 0:
+		return None
+	step = 1 if direction > 0 else -1
+	if current_idx is None:
+		start = -1 if step > 0 else n
+	else:
+		start = int(current_idx)
+	for off in range(1, n + 1):
+		idx = (start + step * off) % n
+		is_sel, is_en = items_meta[idx]
+		if is_sel and is_en and idx != current_idx:
+			return idx
+	if current_idx is not None and 0 <= current_idx < n:
+		is_sel, is_en = items_meta[current_idx]
+		if is_sel and is_en:
+			return current_idx
+	return None
+
+
+def _build_gallery_grid(rects, row_tolerance=12):
+	"""Dikdörtgen koordinatlarından satır-sütun galeri düzeni oluşturur."""
+	if not rects:
+		return ([], [])
+	sorted_rects = sorted(rects, key=lambda r: (r[2], r[1]))
+	visual_rows = []
+	current_row = []
+	row_top = None
+	for item in sorted_rects:
+		_, left, top, _, _ = item
+		if row_top is None or abs(top - row_top) <= row_tolerance:
+			if row_top is None:
+				row_top = top
+			current_row.append(item)
+		else:
+			current_row.sort(key=lambda r: r[1])
+			visual_rows.append(current_row)
+			current_row = [item]
+			row_top = top
+	if current_row:
+		current_row.sort(key=lambda r: r[1])
+		visual_rows.append(current_row)
+
+	ordered_orig_indices = []
+	rows = []
+	seq_idx = 0
+	for r in visual_rows:
+		row_indices = []
+		for item in r:
+			ordered_orig_indices.append(item[0])
+			row_indices.append(seq_idx)
+			seq_idx += 1
+		rows.append(row_indices)
+	return (ordered_orig_indices, rows)
+
+
+def _move_in_gallery_grid(rows, current_pos, direction):
+	"""Galeri ızgarasında yön komutuna göre yeni sıralı dizini döndürür."""
+	total = sum(len(r) for r in rows)
+	if total <= 0:
+		return None
+	pos = max(0, min(int(current_pos), total - 1))
+	if direction in ("next", "right"):
+		return (pos + 1) % total
+	if direction == "prev":
+		return (pos - 1) % total
+	if direction == "left":
+		return None if pos == 0 else pos - 1
+	if direction == "home":
+		return 0
+	if direction == "end":
+		return total - 1
+	if direction in ("down", "up"):
+		if len(rows) <= 1:
+			return (pos + 1) % total if direction == "down" else (pos - 1) % total
+		for r_idx, row in enumerate(rows):
+			if pos in row:
+				col_idx = row.index(pos)
+				target_r = (r_idx + (1 if direction == "down" else -1)) % len(rows)
+				target_row = rows[target_r]
+				return target_row[min(col_idx, len(target_row) - 1)]
+	return pos
+
+
+def _format_gallery_item_label(header_title, raw_name, index, total):
+	"""Galeri öğesi için kısa etiket ve tam seslendirme metni döndürür."""
+	clean = (raw_name or "").strip()
+	lowered = (header_title or "").replace("İ", "i").replace("I", "ı").lower()
+	if clean:
+		label = clean
+	elif "madde" in lowered:
+		label = f"Madde işareti {index}" if index > 0 else "Madde işareti"
+	elif "numara" in lowered:
+		label = f"Numaralandırma stili {index}" if index > 0 else "Numaralandırma stili"
+	else:
+		label = f"Stil {index + 1}"
+	return (label, f"{label}, {index + 1} / {total}")
+
+
 def _format_left_position_tr(left_cm):
 	"""Yalnızca sol kenardan santimetre uzaklığını biçimlendirir."""
 	return f"{_format_cm_tr(left_cm)} cm sayfanın sol kenarından"
@@ -1670,6 +1815,475 @@ class UyapDocumentEditor(NVDAObject):
 		core.callLater(30, self._clickWhenModifiersReleased, int(x), int(y))
 
 
+class UyapLibraryPopupDialog(NVDAObject):
+	"""Bağlam menüsündeki Madde işaretleri / Numaralandırma açılır kitaplık penceresini erişilebilir yapar."""
+
+	def initOverlayClass(self):
+		self._headerTitle = (
+			_get_library_popup_header_jc(getattr(self, "jabContext", None)) or ""
+		)
+		self._galleryItems = []
+		self._galleryRows = []
+		self._galleryIndex = 0
+		self._inGallery = not self._hasLiveParentPopup()
+
+	def _isLivePopup(self, popup):
+		if popup is None:
+			return False
+		try:
+			if getattr(popup, "role", None) != controlTypes.Role.POPUPMENU:
+				return False
+			loc = getattr(popup, "location", None)
+			if not (
+				loc is not None
+				and loc.width > 0
+				and loc.height > 0
+				and loc.left > -10000
+			):
+				return False
+			children = getattr(popup, "children", None) or []
+			return any(
+				getattr(ch, "location", None) is not None
+				and getattr(ch.location, "width", 0) > 0
+				for ch in children
+			)
+		except Exception:
+			return False
+
+	def _getParentPopup(self):
+		am = getattr(self, "appModule", None)
+		if am is not None:
+			cached = getattr(am, "_lastContextPopup", None)
+			if self._isLivePopup(cached):
+				return cached
+
+		pid = getattr(self, "processID", None)
+		if not pid:
+			return None
+		try:
+			desktop = api.getDesktopObject()
+			frames = [
+				ch
+				for ch in (getattr(desktop, "children", None) or [])
+				if getattr(ch, "processID", None) == pid
+				and getattr(ch, "windowClassName", None) == "SunAwtFrame"
+			]
+		except Exception:
+			frames = []
+
+		container_roles = {
+			controlTypes.Role.PANEL,
+			getattr(controlTypes.Role, "ROOTPANE", None),
+			getattr(controlTypes.Role, "LAYEREDPANE", None),
+			getattr(controlTypes.Role, "PANE", None),
+			controlTypes.Role.WINDOW,
+		}
+
+		def _walk(node, depth):
+			if node is None or depth > 4:
+				return None
+			if self._isLivePopup(node):
+				return node
+			role = getattr(node, "role", None)
+			if depth > 0 and role not in container_roles:
+				return None
+			try:
+				children = getattr(node, "children", None) or []
+			except Exception:
+				children = []
+			for ch in children[:20]:
+				found = _walk(ch, depth + 1)
+				if found is not None:
+					return found
+			return None
+
+		for frame in frames:
+			found = _walk(frame, 0)
+			if found is not None:
+				return found
+		return None
+
+	def _hasLiveParentPopup(self):
+		return self._getParentPopup() is not None
+
+	def _findOwnMenuItem(self, popup):
+		try:
+			children = getattr(popup, "children", None) or []
+		except Exception:
+			return (None, None)
+
+		header_lower = (
+			(getattr(self, "_headerTitle", "") or "")
+			.replace("İ", "i")
+			.replace("I", "ı")
+			.lower()
+		)
+		for idx, ch in enumerate(children):
+			try:
+				if getattr(ch, "role", None) != controlTypes.Role.MENU:
+					continue
+				nm = (getattr(ch, "name", None) or "").strip()
+				nm_lower = nm.replace("İ", "i").replace("I", "ı").lower()
+				if "madde" in header_lower and "madde" in nm_lower:
+					return (idx, ch)
+				if "numara" in header_lower and "numara" in nm_lower:
+					return (idx, ch)
+			except Exception:
+				continue
+
+		self_loc = getattr(self, "location", None)
+		if self_loc is not None and getattr(self_loc, "top", -10001) > -10000:
+			for idx, ch in enumerate(children):
+				try:
+					if getattr(ch, "role", None) != controlTypes.Role.MENU:
+						continue
+					cloc = getattr(ch, "location", None)
+					if cloc is not None and abs(cloc.top - self_loc.top) <= 10:
+						return (idx, ch)
+				except Exception:
+					continue
+
+		am = getattr(self, "appModule", None)
+		last_item = getattr(am, "_lastContextMenuItem", None) if am is not None else None
+		if last_item is not None:
+			for idx, ch in enumerate(children):
+				if ch == last_item:
+					return (idx, ch)
+		return (None, None)
+
+	def _get_name(self):
+		popup = self._getParentPopup()
+		if popup is not None:
+			_, item = self._findOwnMenuItem(popup)
+			if item is not None:
+				nm = (getattr(item, "name", None) or "").strip()
+				if nm:
+					return nm
+		if getattr(self, "_headerTitle", ""):
+			return self._headerTitle
+		return super()._get_name()
+
+	def _get_role(self):
+		if not getattr(self, "_inGallery", False) and self._hasLiveParentPopup():
+			return controlTypes.Role.MENU
+		return super()._get_role()
+
+	def _get_description(self):
+		return ""
+
+	def _hoverLocation(self, loc):
+		cx = int(loc.left + loc.width // 2)
+		cy = int(loc.top + loc.height // 2)
+		winUser.setCursorPos(cx - 2, cy)
+		winUser.setCursorPos(cx, cy)
+		try:
+			winUser.mouse_event(getattr(winUser, "MOUSEEVENTF_MOVE", 0x0001), 0, 0, 0, 0)
+		except Exception:
+			pass
+
+	def _navigateParentPopup(self, direction):
+		popup = self._getParentPopup()
+		if popup is None:
+			return False
+		try:
+			children = getattr(popup, "children", None) or []
+		except Exception:
+			return False
+
+		cur_idx, _ = self._findOwnMenuItem(popup)
+		items_meta = []
+		for ch in children:
+			try:
+				role = getattr(ch, "role", None)
+				states = getattr(ch, "states", None) or set()
+				loc = getattr(ch, "location", None)
+				is_sel = role in (controlTypes.Role.MENUITEM, controlTypes.Role.MENU)
+				is_en = (
+					controlTypes.State.UNAVAILABLE not in states
+					and loc is not None
+					and loc.width > 0
+					and loc.height > 0
+					and loc.left > -10000
+				)
+				items_meta.append((is_sel, is_en))
+			except Exception:
+				items_meta.append((False, False))
+
+		target_idx = _find_adjacent_menu_item_index(items_meta, cur_idx, direction)
+		if target_idx is None:
+			return False
+		self._hoverLocation(children[target_idx].location)
+		return True
+
+	def _loadGalleryItems(self):
+		raw = []
+		allowed_roles = {
+			controlTypes.Role.STATICTEXT,
+			controlTypes.Role.BUTTON,
+			controlTypes.Role.TOGGLEBUTTON,
+			controlTypes.Role.MENUITEM,
+			controlTypes.Role.LISTITEM,
+		}
+		visited = [0]
+
+		def _walk(node, depth):
+			if node is None or depth > 8 or visited[0] >= 120:
+				return
+			visited[0] += 1
+			try:
+				role = getattr(node, "role", None)
+				states = getattr(node, "states", None) or set()
+			except Exception:
+				return
+			if (
+				controlTypes.State.INVISIBLE in states
+				or controlTypes.State.OFFSCREEN in states
+			):
+				return
+			if role in allowed_roles and (getattr(node, "childCount", 0) or 0) == 0:
+				if role == controlTypes.Role.STATICTEXT and _is_library_popup_header(
+					getattr(node, "name", None)
+				):
+					return
+				loc = getattr(node, "location", None)
+				if (
+					loc is not None
+					and loc.width > 0
+					and loc.height > 0
+					and loc.left > -10000
+					and loc.top > -10000
+				):
+					raw.append(node)
+					return
+			try:
+				children = getattr(node, "children", None) or []
+			except Exception:
+				children = []
+			for ch in children:
+				if visited[0] >= 120:
+					break
+				_walk(ch, depth + 1)
+
+		_walk(self, 0)
+		rects = [
+			(i, ch.location.left, ch.location.top, ch.location.width, ch.location.height)
+			for i, ch in enumerate(raw)
+		]
+		ordered, rows = _build_gallery_grid(rects)
+		self._galleryItems = [raw[i] for i in ordered]
+		self._galleryRows = rows
+
+	def _announceGalleryItem(self, include_header=False):
+		if not getattr(self, "_galleryItems", None):
+			self._loadGalleryItems()
+		if not self._galleryItems:
+			ui.message("Seçenek bulunamadı")
+			return
+		self._galleryIndex = max(0, min(self._galleryIndex, len(self._galleryItems) - 1))
+		item = self._galleryItems[self._galleryIndex]
+		_, msg = _format_gallery_item_label(
+			getattr(self, "_headerTitle", ""),
+			getattr(item, "name", ""),
+			self._galleryIndex,
+			len(self._galleryItems),
+		)
+		try:
+			loc = getattr(item, "location", None)
+			if loc is not None and getattr(loc, "width", 0) > 0:
+				self._hoverLocation(loc)
+		except Exception:
+			pass
+		if include_header and getattr(self, "_headerTitle", ""):
+			ui.message(f"{self._headerTitle}, {msg}")
+		else:
+			ui.message(msg)
+
+	def _enterGallery(self, start_end=False):
+		self._inGallery = True
+		self._loadGalleryItems()
+		self._galleryIndex = (
+			(len(self._galleryItems) - 1) if (start_end and self._galleryItems) else 0
+		)
+		self._announceGalleryItem(include_header=True)
+
+	def _moveGallery(self, direction):
+		if not getattr(self, "_galleryItems", None):
+			self._loadGalleryItems()
+		if not self._galleryItems:
+			ui.message("Seçenek bulunamadı")
+			return
+		nxt = _move_in_gallery_grid(self._galleryRows, self._galleryIndex, direction)
+		if nxt is None:
+			if direction == "left" and self._hasLiveParentPopup():
+				self._inGallery = False
+				ui.message(f"{self.name}, alt menü")
+				return
+			nxt = len(self._galleryItems) - 1
+		self._galleryIndex = nxt
+		self._announceGalleryItem(include_header=False)
+
+	@script(
+		gesture="kb:downArrow",
+		description="Bağlam menüsünde veya kitaplık içinde sonraki öğeye geçer",
+		category=_SCRIPT_CATEGORY,
+	)
+	def script_moveDown(self, gesture):
+		if not getattr(self, "_inGallery", False) and self._navigateParentPopup(1):
+			return
+		self._moveGallery("down")
+
+	@script(
+		gesture="kb:upArrow",
+		description="Bağlam menüsünde veya kitaplık içinde önceki öğeye geçer",
+		category=_SCRIPT_CATEGORY,
+	)
+	def script_moveUp(self, gesture):
+		if not getattr(self, "_inGallery", False) and self._navigateParentPopup(-1):
+			return
+		self._moveGallery("up")
+
+	@script(
+		gesture="kb:rightArrow",
+		description="Kitaplık galerisine girer veya sonraki stile geçer",
+		category=_SCRIPT_CATEGORY,
+	)
+	def script_moveRight(self, gesture):
+		if not getattr(self, "_inGallery", False):
+			self._enterGallery()
+		else:
+			self._moveGallery("right")
+
+	@script(
+		gesture="kb:leftArrow",
+		description="Kitaplık galerisinde önceki stile geçer veya alt menüye döner",
+		category=_SCRIPT_CATEGORY,
+	)
+	def script_moveLeft(self, gesture):
+		if getattr(self, "_inGallery", False):
+			self._moveGallery("left")
+
+	@script(
+		gesture="kb:tab",
+		description="Kitaplık galerisinde sonraki stile geçer",
+		category=_SCRIPT_CATEGORY,
+	)
+	def script_nextGalleryItem(self, gesture):
+		if not getattr(self, "_inGallery", False):
+			self._enterGallery()
+		else:
+			self._moveGallery("next")
+
+	@script(
+		gesture="kb:shift+tab",
+		description="Kitaplık galerisinde önceki stile geçer",
+		category=_SCRIPT_CATEGORY,
+	)
+	def script_prevGalleryItem(self, gesture):
+		if not getattr(self, "_inGallery", False):
+			self._enterGallery(start_end=True)
+		else:
+			self._moveGallery("prev")
+
+	@script(
+		gesture="kb:home",
+		description="Kitaplık galerisinde ilk stile gider",
+		category=_SCRIPT_CATEGORY,
+	)
+	def script_firstGalleryItem(self, gesture):
+		if getattr(self, "_inGallery", False):
+			self._moveGallery("home")
+
+	@script(
+		gesture="kb:end",
+		description="Kitaplık galerisinde son stile gider",
+		category=_SCRIPT_CATEGORY,
+	)
+	def script_lastGalleryItem(self, gesture):
+		if getattr(self, "_inGallery", False):
+			self._moveGallery("end")
+
+	@script(
+		gestures=["kb:enter", "kb:numpadEnter", "kb:space"],
+		description="Kitaplık galerisine girer veya seçili stili uygular",
+		category=_SCRIPT_CATEGORY,
+	)
+	def script_activate(self, gesture):
+		if not getattr(self, "_inGallery", False):
+			self._enterGallery()
+			return
+		if not getattr(self, "_galleryItems", None):
+			self._loadGalleryItems()
+		if not self._galleryItems:
+			ui.message("Seçenek bulunamadı")
+			return
+		self._galleryIndex = max(0, min(self._galleryIndex, len(self._galleryItems) - 1))
+		item = self._galleryItems[self._galleryIndex]
+		label, _ = _format_gallery_item_label(
+			getattr(self, "_headerTitle", ""),
+			getattr(item, "name", ""),
+			self._galleryIndex,
+			len(self._galleryItems),
+		)
+		loc = getattr(item, "location", None)
+		if loc is not None and getattr(loc, "width", 0) > 0:
+			cx = int(loc.left + loc.width // 2)
+			cy = int(loc.top + loc.height // 2)
+			winUser.setCursorPos(cx, cy)
+			mouseHandler.doPrimaryClick(releaseDelay=0.05)
+			ui.message(f"{label} uygulandı")
+
+	@script(
+		gesture="kb:escape",
+		description="Kitaplık penceresini ve açık bağlam menüsünü kapatır",
+		category=_SCRIPT_CATEGORY,
+	)
+	def script_closePopup(self, gesture):
+		popup = self._getParentPopup()
+		if popup is not None:
+			neutral = None
+			try:
+				for ch in getattr(popup, "children", None) or []:
+					role = getattr(ch, "role", None)
+					states = getattr(ch, "states", None) or set()
+					loc = getattr(ch, "location", None)
+					if (
+						role == controlTypes.Role.MENUITEM
+						and controlTypes.State.UNAVAILABLE not in states
+						and loc is not None
+						and loc.width > 0
+						and loc.height > 0
+						and loc.left > -10000
+					):
+						neutral = ch
+						break
+			except Exception:
+				neutral = None
+
+			if neutral is not None:
+				self._hoverLocation(neutral.location)
+				try:
+					core.callLater(
+						70,
+						lambda: keyboardHandler.KeyboardInputGesture.fromName("escape").send(),
+					)
+				except Exception:
+					pass
+				return
+
+		try:
+			winUser.sendMessage(
+				self.windowHandle,
+				getattr(winUser, "WM_CLOSE", 0x0010),
+				0,
+				0,
+			)
+		except Exception:
+			try:
+				keyboardHandler.KeyboardInputGesture.fromName("alt+f4").send()
+			except Exception:
+				pass
+
+
 class AppModule(appModuleHandler.AppModule):
 	"""UYAP Doküman Editörü için NVDA AppModule sınıfı."""
 
@@ -1679,6 +2293,30 @@ class AppModule(appModuleHandler.AppModule):
 		self._cachedStatusBarHwnd = None
 		self._cachedToolbars = None
 		self._cachedToolbarsHwnd = None
+		self._lastContextPopup = None
+		self._lastContextMenuItem = None
+		self._lastContextMenuHwnd = None
+
+	def event_gainFocus(self, obj, nextHandler):
+		try:
+			role = getattr(obj, "role", None)
+			if role in (controlTypes.Role.MENUITEM, controlTypes.Role.MENU):
+				parent = getattr(obj, "parent", None)
+				if (
+					parent is not None
+					and getattr(parent, "role", None) == controlTypes.Role.POPUPMENU
+				):
+					self._lastContextPopup = parent
+					self._lastContextMenuItem = obj
+					self._lastContextMenuHwnd = getattr(obj, "windowHandle", None)
+			elif isinstance(obj, UyapLibraryPopupDialog):
+				obj._galleryItems = []
+				obj._galleryRows = []
+				obj._galleryIndex = 0
+				obj._inGallery = not obj._hasLiveParentPopup()
+		except Exception:
+			pass
+		nextHandler()
 
 	def _get_statusBar(self):
 		fg = api.getForegroundObject()
@@ -1877,6 +2515,15 @@ class AppModule(appModuleHandler.AppModule):
 
 			jc = getattr(obj, "jabContext", None)
 			if jc is None:
+				return
+
+			if (
+				role == controlTypes.Role.DIALOG
+				and getattr(obj, "windowClassName", None) == "SunAwtDialog"
+				and not (getattr(obj, "name", None) or "").strip()
+				and _get_library_popup_header_jc(jc)
+			):
+				clsList.insert(0, UyapLibraryPopupDialog)
 				return
 
 			if role == controlTypes.Role.PANEL and _is_layered_pane_jc(jc):
