@@ -15,9 +15,7 @@
 - **Bağlam menüsü alt menü takılma düzeltmesi ve kitaplık klavye erişimi (`Madde işaretleri` / `Numaralandırma`):** Bağlam menüsünde bu öğelerin otomatik açtığı isimsiz `SunAwtDialog` (*Madde İşareti Kitaplığı* / *Numaralandırma Kitaplığı*) penceresindeki odak kilitlenmesinin giderilmesi; yukarı/aşağı ile menüde devam edebilme, `Sağ ok` / `Enter` / `Tab` ile kitaplık galerisine girip stilleri gezme/uygulama ve `Escape` ile menüyü temizce kapatma.
 
 ## Test Edilecekler
-- Bağlam menüsünde `Aşağı` / `Yukarı` ok tuşlarıyla `Madde işaretleri` ve `Numaralandırma` üzerinden takılmadan geçilebilmesi.
-- `Madde işaretleri` veya `Numaralandırma` üzerindeyken `Sağ ok` (veya `Enter`/`Tab`) ile kitaplık içine girilip yön tuşlarıyla stiller arasında gezinilebilmesi, `Sol ok` ile menüye dönülebilmesi ve `Enter`/`Boşluk` ile seçilen stilin uygulanabilmesi.
-- `Madde işaretleri` / `Numaralandırma` açıkken `Escape` ile hem kitaplığın hem bağlam menüsünün temizce kapanıp imlecin belgeye dönmesi.
+- Şu an bekleyen test maddesi yok.
 
 ## İleride Yapılacaklar
 - Ribbon görünümü ve öğelerinin JAB erişilebilirlik incelemesi.
