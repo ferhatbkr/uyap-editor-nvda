@@ -2,8 +2,10 @@
 """UYAP Doküman Editörü için NVDA Uygulama Modülü."""
 
 from collections import deque
+import os
 import re
 import time
+import xml.etree.ElementTree as ET
 
 import api
 import appModuleHandler
@@ -629,66 +631,118 @@ def _hover_location_fresh(loc):
 		_finish()
 
 
-def _is_classic_view_checkbox_info(info):
-	"""JABContext bilgisinin 'Klasik görünüme geç' onay kutusuna ait olup olmadığını döndürür."""
-	if info is None or getattr(info, "role_en_US", None) != "check box":
-		return False
-	name = (getattr(info, "name", None) or "").replace("İ", "i").replace("I", "ı").lower()
-	return "klasik" in name
+def _resolve_uki_config_path(window_title=None):
+	"""UYAP Doküman Editörü'nün acilisDegerleri.xml ayar dosyasının konumunu taşınır biçimde bulur."""
+	if window_title:
+		match = re.search(
+			r'([A-Za-z]:\\[^()<>|"*?]+?\.uki)(?=[\\/)\s]|$)',
+			str(window_title),
+			re.IGNORECASE,
+		)
+		if match:
+			uki_dir = match.group(1)
+			if os.path.isdir(uki_dir):
+				return os.path.join(uki_dir, "acilisDegerleri.xml")
+
+	home = os.path.expanduser("~")
+	candidates = []
+	if home and home != "~":
+		candidates.append(os.path.join(home, ".uki", "acilisDegerleri.xml"))
+	userprofile = (os.environ.get("USERPROFILE", "") or "").strip()
+	if userprofile:
+		candidates.append(os.path.join(userprofile, ".uki", "acilisDegerleri.xml"))
+
+	for cand in candidates:
+		if os.path.isfile(cand) or os.path.isdir(os.path.dirname(cand)):
+			return cand
+
+	return candidates[0] if candidates else None
 
 
-def _find_ribbon_tab_bar_info(fg_jc, content_loc):
-	"""Ribbon sekme çubuğu panelini (Görünüm/Giriş sekmeleri) JAB hit-test ile bulur."""
-	if fg_jc is None or content_loc is None:
+def _read_classic_menu_config(xml_path):
+	"""acilisDegerleri.xml dosyasındaki classicMenu değerini (True/False/None) okur."""
+	if not xml_path or not os.path.isfile(xml_path):
 		return None
-	scan_x = int(content_loc.left) + 168
-	y_start = int(content_loc.top) + 24
-	y_end = int(content_loc.top) + 96
-	for sy in range(y_start, y_end + 1, 6):
-		try:
-			hit_jc = fg_jc.getAccessibleContextAt(scan_x, sy)
-			info = hit_jc.getAccessibleContextInfo() if hit_jc is not None else None
-		except Exception:
-			continue
-		if info is None:
-			continue
-		if (
-			getattr(info, "role_en_US", None) == "panel"
-			and 16 <= (getattr(info, "height", 0) or 0) <= 28
-			and (getattr(info, "width", 0) or 0) > 500
-		):
-			return info
+	try:
+		tree = ET.parse(xml_path)
+		root = tree.getroot()
+	except Exception:
+		return None
+	if root is None:
+		return None
+
+	init_group = root.find("./propertyGroup[@name='initValues']")
+	prop = (
+		init_group.find("./property[@name='classicMenu']")
+		if init_group is not None
+		else None
+	)
+	if prop is None:
+		prop = root.find(".//property[@name='classicMenu']")
+	if prop is None:
+		return None
+
+	val = (prop.text or "").strip().lower()
+	if val == "true":
+		return True
+	if val == "false":
+		return False
 	return None
 
 
-def _find_ribbon_classic_checkbox_jc(fg_jc, content_loc, band_top):
-	"""Açık Ribbon şeridi üzerinde 'Klasik görünüme geç' onay kutusunu tarayıp döndürür."""
-	if fg_jc is None or content_loc is None:
-		return (None, None)
-	x_start = int(content_loc.left) + 360
-	x_end = min(
-		int(content_loc.left + content_loc.width) - 20,
-		int(content_loc.left) + 920,
-	)
-	for sy in (
-		int(band_top) + 12,
-		int(band_top) + 30,
-		int(band_top) + 48,
-		int(band_top) + 68,
-	):
-		for sx in range(x_start, x_end + 1, 36):
-			try:
-				hit_jc = fg_jc.getAccessibleContextAt(sx, sy)
-				info = hit_jc.getAccessibleContextInfo() if hit_jc is not None else None
-			except Exception:
-				continue
-			if (
-				_is_classic_view_checkbox_info(info)
-				and (getattr(info, "width", 0) or 0) > 0
-				and (getattr(info, "height", 0) or 0) > 0
-			):
-				return (hit_jc, info)
-	return (None, None)
+def _write_classic_menu_config(xml_path, enabled):
+	"""acilisDegerleri.xml içindeki classicMenu ayarını atomik biçimde günceller."""
+	if not xml_path:
+		return False
+	parent_dir = os.path.dirname(xml_path)
+	if not parent_dir or not os.path.isdir(parent_dir):
+		return False
+
+	try:
+		if os.path.isfile(xml_path):
+			tree = ET.parse(xml_path)
+			root = tree.getroot()
+			if root is None:
+				root = ET.Element("properties")
+		else:
+			root = ET.Element("properties")
+	except Exception:
+		return False
+
+	init_group = root.find("./propertyGroup[@name='initValues']")
+	if init_group is None:
+		init_group = ET.SubElement(
+			root,
+			"propertyGroup",
+			{"description": "Açılış Değerleri", "name": "initValues"},
+		)
+	prop = init_group.find("./property[@name='classicMenu']")
+	if prop is None:
+		prop = ET.SubElement(
+			init_group,
+			"property",
+			{"description": "classicMenu Initial Value", "name": "classicMenu"},
+		)
+	prop.text = "true" if enabled else "false"
+
+	tmp_path = xml_path + ".tmp"
+	try:
+		xml_body = '<?xml version="1.0" encoding="UTF-8"?>\n' + ET.tostring(
+			root,
+			encoding="unicode",
+		)
+		with open(tmp_path, "w", encoding="utf-8", newline="") as f:
+			f.write(xml_body)
+		os.replace(tmp_path, xml_path)
+		return True
+	except Exception as e:
+		logHandler.log.warning(f"UYAP XML ayar dosyası yazılamadı ({xml_path}): {e!r}")
+		try:
+			if os.path.isfile(tmp_path):
+				os.remove(tmp_path)
+		except Exception:
+			pass
+		return False
 
 
 def _format_left_position_tr(left_cm):
@@ -2690,6 +2744,8 @@ class AppModule(appModuleHandler.AppModule):
 		self._virtualMenuCheckBoxIndex = None
 		self._virtualMenuOwner = None
 		self._checkedClassicViewHwnds = set()
+		self._pendingClassicMenuValue = None
+		self._pendingClassicMenuPath = None
 
 	def _clearVirtualMenuCheckBox(self):
 		self._virtualMenuCheckBox = None
@@ -2760,150 +2816,72 @@ class AppModule(appModuleHandler.AppModule):
 			pass
 		return (menubar, None)
 
+	def _getUkiConfigPath(self, fg=None):
+		if fg is None:
+			try:
+				fg = api.getForegroundObject()
+			except Exception:
+				fg = None
+		title = getattr(fg, "name", None) if fg is not None else None
+		return _resolve_uki_config_path(title)
+
 	def isClassicViewEnabled(self, fg=None):
-		"""'Klasik görünüme geç' onay kutusunun işaretli olup olmadığını döndürür."""
+		"""'Klasik görünüme geç' seçeneğinin açık olup olmadığını (önce JAB, yoksa XML) döndürür."""
 		_, cb = self.findClassicViewCheckBox(fg=fg)
-		if cb is None:
-			return None
-		return controlTypes.State.CHECKED in (getattr(cb, "states", None) or set())
+		if cb is not None:
+			return controlTypes.State.CHECKED in (getattr(cb, "states", None) or set())
+		return _read_classic_menu_config(self._getUkiConfigPath(fg=fg))
 
 	def toggleClassicView(self, desired_state=None, fg=None):
-		"""Klasik menü görünümü ile Ribbon görünümü arasında Ribbon onay kutusu üzerinden geçiş yapar."""
+		"""acilisDegerleri.xml içindeki classicMenu ayarını güncelleyip yeniden başlatma bildirir."""
 		if fg is None:
-			fg = api.getForegroundObject()
-		if fg is None:
-			ui.message("UYAP penceresi bulunamadı")
-			return False
+			try:
+				fg = api.getForegroundObject()
+			except Exception:
+				fg = None
 
-		cur_enabled = self.isClassicViewEnabled(fg=fg)
+		xml_path = self._getUkiConfigPath(fg=fg)
+		live_enabled = self.isClassicViewEnabled(fg=fg)
+		xml_enabled = _read_classic_menu_config(xml_path)
+
 		if (
 			desired_state is not None
-			and cur_enabled is not None
-			and cur_enabled == bool(desired_state)
+			and live_enabled is bool(desired_state)
+			and xml_enabled is bool(desired_state)
 		):
 			ui.message(
 				"Klasik görünüm zaten açık"
-				if cur_enabled
+				if live_enabled
 				else "Ribbon görünümü zaten açık"
 			)
 			return True
 
-		fg_jc = getattr(fg, "jabContext", None)
-		first_child = getattr(fg, "firstChild", None)
-		content_loc = getattr(first_child, "location", None) or getattr(fg, "location", None)
-		if (
-			fg_jc is None
-			or not hasattr(fg_jc, "getAccessibleContextAt")
-			or content_loc is None
-		):
-			ui.message("Klasik görünüm seçeneği bulunamadı")
+		if self._pendingClassicMenuValue is not None:
+			current_state = self._pendingClassicMenuValue
+		elif xml_enabled is not None:
+			current_state = xml_enabled
+		elif live_enabled is not None:
+			current_state = live_enabled
+		else:
+			current_state = False
+
+		target_state = bool(desired_state) if desired_state is not None else (not current_state)
+
+		if not _write_classic_menu_config(xml_path, target_state):
+			ui.message("UYAP ayar dosyası güncellenemedi")
 			return False
 
-		def _click_ribbon_checkbox(hit_jc, info):
-			tokens = [
-				s.strip().lower()
-				for s in (getattr(info, "states_en_US", "") or "").split(",")
-			]
-			is_checked = "checked" in tokens
-			if desired_state is not None and is_checked == bool(desired_state):
-				ui.message(
-					"Klasik görünüm zaten açık"
-					if is_checked
-					else "Ribbon görünümü zaten açık"
-				)
-				return
+		self._pendingClassicMenuValue = target_state
+		self._pendingClassicMenuPath = xml_path
 
-			cx = int(info.x + info.width // 2)
-			cy = int(info.y + info.height // 2)
-			winUser.setCursorPos(cx, cy)
-			mouseHandler.doPrimaryClick(releaseDelay=0.05)
-
-			self._cachedStatusBar = None
-			self._cachedStatusBarHwnd = None
-			self._cachedToolbars = None
-			self._cachedToolbarsHwnd = None
-
-			def _announce_result():
-				checked_after = None
-				try:
-					after_info = hit_jc.getAccessibleContextInfo()
-					if after_info is not None:
-						after_tokens = [
-							s.strip().lower()
-							for s in (getattr(after_info, "states_en_US", "") or "").split(",")
-						]
-						checked_after = "checked" in after_tokens
-				except Exception:
-					checked_after = None
-				if checked_after is None:
-					checked_after = self.isClassicViewEnabled(fg=fg)
-
-				menubar = self._findMenuBar(fg=fg)
-				menubar_visible = (
-					menubar is not None
-					and controlTypes.State.INVISIBLE
-					not in (getattr(menubar, "states", None) or set())
-				)
-				if checked_after:
-					if menubar_visible:
-						ui.message("Klasik görünüm açıldı")
-					else:
-						ui.message(
-							"Klasik görünüm işaretlendi; etkinleşmesi için editörü kapatıp yeniden açın"
-						)
-				else:
-					ui.message("Ribbon görünümüne geçildi")
-
-			try:
-				core.callLater(220, _announce_result)
-			except Exception:
-				_announce_result()
-
-		tab_bar = _find_ribbon_tab_bar_info(fg_jc, content_loc)
-		band_top = (
-			(int(tab_bar.y) + int(tab_bar.height) + 2)
-			if tab_bar is not None
-			else (int(content_loc.top) + 52)
-		)
-		hit_jc, info = _find_ribbon_classic_checkbox_jc(fg_jc, content_loc, band_top)
-		if hit_jc is not None:
-			_click_ribbon_checkbox(hit_jc, info)
-			return True
-
-		if tab_bar is None:
-			if cur_enabled is True:
-				ui.message(
-					"Klasik görünüm zaten açık; Ribbon görünümüne geçmek için Ribbon açık olmalıdır"
-				)
-			else:
-				ui.message("Ribbon görünümü bulunamadı")
-			return False
-
-		tab_y = int(tab_bar.y + tab_bar.height // 2)
-		candidate_offsets = (380, 340, 420, 300, 460, 260, 500, 540)
-
-		def _try_tab(step_idx=0):
-			if step_idx > 0:
-				found_jc, found_info = _find_ribbon_classic_checkbox_jc(
-					fg_jc,
-					content_loc,
-					band_top,
-				)
-				if found_jc is not None:
-					_click_ribbon_checkbox(found_jc, found_info)
-					return
-			if step_idx >= len(candidate_offsets):
-				ui.message("Ribbon üzerinde Klasik görünüme geç seçeneği bulunamadı")
-				return
-			tx = int(content_loc.left) + candidate_offsets[step_idx]
-			winUser.setCursorPos(tx, tab_y)
-			mouseHandler.doPrimaryClick(releaseDelay=0.03)
-			try:
-				core.callLater(110, lambda: _try_tab(step_idx + 1))
-			except Exception:
-				_try_tab(step_idx + 1)
-
-		_try_tab(0)
+		if target_state:
+			ui.message(
+				"Klasik görünüm ayarı açıldı. Etkinleşmesi için UYAP Doküman Editörü'nü kapatıp yeniden açın."
+			)
+		else:
+			ui.message(
+				"Ribbon görünümü ayarı açıldı. Etkinleşmesi için UYAP Doküman Editörü'nü kapatıp yeniden açın."
+			)
 		return True
 
 	def _checkAndPromptClassicView(self, hwnd):
@@ -2916,19 +2894,34 @@ class AppModule(appModuleHandler.AppModule):
 		fg_hwnd = getattr(fg, "windowHandle", None)
 		if fg_hwnd is not None and fg_hwnd != hwnd:
 			return
-		if self.isClassicViewEnabled(fg=fg) is False:
+		xml_enabled = _read_classic_menu_config(self._getUkiConfigPath(fg=fg))
+		if self.isClassicViewEnabled(fg=fg) is False and xml_enabled is not True:
 			_show_yes_no_dialog(
 				title="UYAP Doküman Editörü - Klasik Görünüm",
 				message=(
 					"UYAP Doküman Editörü şu an ekran okuyucuyla erişilemeyen Ribbon görünümünde açık.\n\n"
-					"Klasik menü görünümüne geçmek ister misiniz?\n"
-					"(İstediğiniz zaman NVDA+Alt+K kısayoluyla da geçiş yapabilirsiniz.)"
+					"Klasik menü görünümünü ayar dosyasında etkinleştirmek ister misiniz?\n"
+					"(Değişikliğin etkinleşmesi için UYAP Doküman Editörü'nü kapatıp yeniden açmanız gerekir. "
+					"İstediğiniz zaman NVDA+Alt+K ile de değiştirebilirsiniz.)"
 				),
 				on_yes=lambda: core.callLater(
 					100,
-					lambda: self.toggleClassicView(desired_state=True),
+					lambda fg_ref=fg: self.toggleClassicView(desired_state=True, fg=fg_ref),
 				),
 			)
+
+	def terminate(self):
+		if self._pendingClassicMenuValue is not None and self._pendingClassicMenuPath:
+			try:
+				_write_classic_menu_config(
+					self._pendingClassicMenuPath,
+					self._pendingClassicMenuValue,
+				)
+			except Exception as e:
+				logHandler.log.debug(
+					f"UYAP kapanış classicMenu koruma hatası: {e!r}"
+				)
+		super().terminate()
 
 	@script(
 		gesture="kb:NVDA+alt+k",

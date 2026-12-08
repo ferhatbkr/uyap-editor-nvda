@@ -14,12 +14,11 @@
 - **NVDA Ayarlar kategorisi (`NVDA > Tercihler > Ayarlar > UYAP Doküman Editörü`):** Paragraf dolaşımı, paragraf seçimi, Word hizalama kısayolları, metrik ölçü ve Ribbon açılışında klasik menü önerisi için açıklamalı onay kutuları.
 - **Bağlam menüsü alt menü takılma düzeltmesi ve kitaplık klavye erişimi (`Madde işaretleri` / `Numaralandırma`):** Bağlam menüsünde bu öğelerin otomatik açtığı isimsiz `SunAwtDialog` (*Madde İşareti Kitaplığı* / *Numaralandırma Kitaplığı*) penceresindeki odak kilitlenmesinin giderilmesi; yukarı/aşağı ile menüde devam edebilme, `Sağ ok` / `Enter` / `Tab` ile kitaplık galerisine girip stilleri gezme/uygulama ve `Escape` ile menüyü temizce kapatma.
 - **Menü onay kutusu gezinmesi (`Biçim` / `Görünüm`):** Java Swing tarafından ok tuşlarında atlanan menü içi onay kutularının (`Otomatik Büyük Harf`, `Baş Harfler Büyük`, `Kelime Denetimi`, `Uygulama İkonu görünsün`, `Görev çubuğu görünsün`, `Klasik görünüme geç`) Yukarı/Aşağı oklarla gezilebilmesi ve `Boşluk`/`Enter` ile işaretlenip kaldırılabilmesi.
-- **Ribbon görünümü incelemesi, `NVDA+Alt+K` klasik görünüm geçişi ve açılış uyarısı:** Ribbon şeridinin (`top=29..180`) JAB erişilebilirlik ağacında yer almadığı, buna karşın arka plandaki 7 menülü `MENUBAR` yapısının canlı kaldığı doğrulandı. `NVDA+Alt+K` ile klasik görünüm geçişi ve Ribbon modunda açılışta klasik menüye geçmeyi öneren (Ayarlar'dan kapatılabilir) diyalog eklendi.
+- **Ribbon görünümü incelemesi, `NVDA+Alt+K` klasik görünüm geçişi ve açılış uyarısı:** Ribbon şeridinin (`top=29..180`) JAB ağaç yürüyüşünde yer almadığı doğrulandı. `NVDA+Alt+K` ve açılış uyarısı (`promptClassicViewOnRibbon`), taşınabilir olarak `~/.uki/acilisDegerleri.xml` dosyasındaki `classicMenu` ayarını güncelleyip (`terminate` sırasında UYAP'ın üstüne yazmasına karşı koruyarak) yeniden başlatma bilgisi verir.
 
 ## Test Edilecekler
-- `Biçim` (`Otomatik Büyük Harf`, `Baş Harfler Büyük`, `Kelime Denetimi`) ve `Görünüm` (`Uygulama İkonu görünsün`, `Görev çubuğu görünsün`, `Klasik görünüme geç`) menülerinde `Yukarı` / `Aşağı` oklarla onay kutularının atlanmadan gezilebilmesi, ortadan geri dönülebilmesi, `Boşluk`/`Enter` ile durumunun değiştirilip seslendirilmesi ve `Sol`/`Sağ`/`Escape` ile menüye çıkılabilmesi.
-- **`NVDA+Alt+K`** kısayolunun Ribbon görünümü ile Klasik menü görünümü arasında geçiş yapabilmesi.
-- UYAP Ribbon görünümünde açıldığında ilk odaklanmada klasik menüye geçmeyi öneren Evet/Hayır uyarısının çıkması ve Ayarlar panelindeki *"Ribbon görünümü algılandığında klasik menüye geçmeyi öner"* onay kutusunun çalışması.
+- `Biçim` ve `Görünüm` menülerinde `Yukarı` / `Aşağı` oklarla onay kutularının atlanmadan gezilebilmesi, ters yöne dönüldüğünde sonraki/önceki menü öğelerine sorunsuz çıkış yapılabilmesi ve `Boşluk`/`Enter` ile değiştirilip seslendirilmesi.
+- **`NVDA+Alt+K`** kısayolunun (ve Ribbon açılışındaki Evet/Hayır uyarısının) `~/.uki/acilisDegerleri.xml` dosyasındaki `classicMenu` değerini güncelleyip UYAP kapatılıp yeniden açıldığında Klasik görünümü açabilmesi.
 
 ## İleride Yapılacaklar
 - Kurulabilir `.nvda-addon` paketleme (`manifest.ini` ve sürümleme).
