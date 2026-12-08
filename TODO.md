@@ -13,12 +13,10 @@
 - **Microsoft Word hizalama kısayolları ve `NVDA+F` düzeltmesi:** `Ctrl+L` (sola hizalı), `Ctrl+E` (ortalı), `Ctrl+R` (sağa hizalı), `Ctrl+J` (iki yana yaslı) kısayolları (ek olarak `Ctrl+Alt+L/E/R/J` her zaman açık; UYAP'ın `Ctrl+G` ve `Ctrl+D` kısayolları korunur) ve `NVDA+F` için `TextAlign` enum + girinti desteği.
 - **NVDA Ayarlar kategorisi (`NVDA > Tercihler > Ayarlar > UYAP Doküman Editörü`):** Paragraf dolaşımı, paragraf seçimi, Word hizalama kısayolları, metrik ölçü ve Ribbon açılışında klasik menü önerisi için açıklamalı onay kutuları.
 - **Bağlam menüsü alt menü takılma düzeltmesi ve kitaplık klavye erişimi (`Madde işaretleri` / `Numaralandırma`):** Bağlam menüsünde bu öğelerin otomatik açtığı isimsiz `SunAwtDialog` (*Madde İşareti Kitaplığı* / *Numaralandırma Kitaplığı*) penceresindeki odak kilitlenmesinin giderilmesi; yukarı/aşağı ile menüde devam edebilme, `Sağ ok` / `Enter` / `Tab` ile kitaplık galerisine girip stilleri gezme/uygulama ve `Escape` ile menüyü temizce kapatma.
-- **Menü onay kutusu gezinmesi (`Biçim` / `Görünüm`):** Java Swing tarafından ok tuşlarında atlanan menü içi onay kutularının (`Otomatik Büyük Harf`, `Baş Harfler Büyük`, `Kelime Denetimi`, `Uygulama İkonu görünsün`, `Görev çubuğu görünsün`, `Klasik görünüme geç`) Yukarı/Aşağı oklarla gezilebilmesi ve `Boşluk`/`Enter` ile işaretlenip kaldırılabilmesi.
 - **Ribbon görünümü incelemesi, `NVDA+Alt+K` klasik görünüm geçişi ve açılış uyarısı:** Ribbon şeridinin (`top=29..180`) JAB ağaç yürüyüşünde yer almadığı doğrulandı. `NVDA+Alt+K` ve açılış uyarısı (`promptClassicViewOnRibbon`), taşınabilir olarak `~/.uki/acilisDegerleri.xml` dosyasındaki `classicMenu` ayarını güncelleyip (`terminate` sırasında UYAP'ın üstüne yazmasına karşı koruyarak) yeniden başlatma bilgisi verir.
 
 ## Test Edilecekler
-- `Biçim` ve `Görünüm` menülerinde `Yukarı` / `Aşağı` oklarla onay kutularının atlanmadan gezilebilmesi, ters yöne dönüldüğünde sonraki/önceki menü öğelerine sorunsuz çıkış yapılabilmesi ve `Boşluk`/`Enter` ile değiştirilip seslendirilmesi.
-- **`NVDA+Alt+K`** kısayolunun (ve Ribbon açılışındaki Evet/Hayır uyarısının) `~/.uki/acilisDegerleri.xml` dosyasındaki `classicMenu` değerini güncelleyip UYAP kapatılıp yeniden açıldığında Klasik görünümü açabilmesi.
+- Şu an bekleyen test maddesi yok.
 
 ## İleride Yapılacaklar
 - Kurulabilir `.nvda-addon` paketleme (`manifest.ini` ve sürümleme).
