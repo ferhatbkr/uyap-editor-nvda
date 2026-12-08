@@ -614,6 +614,83 @@ def _hover_location(loc):
 		pass
 
 
+def _hover_location_fresh(loc):
+	"""Önce menü dışına çıkıp ardından hedef öğenin merkezine taze fare girişi yapar."""
+	cy = int(loc.top + loc.height // 2)
+	out_x = (int(loc.left) - 8) if int(loc.left) >= 8 else (int(loc.left + loc.width) + 8)
+	winUser.setCursorPos(out_x, cy)
+
+	def _finish():
+		_hover_location(loc)
+
+	try:
+		core.callLater(25, _finish)
+	except Exception:
+		_finish()
+
+
+def _is_classic_view_checkbox_info(info):
+	"""JABContext bilgisinin 'Klasik görünüme geç' onay kutusuna ait olup olmadığını döndürür."""
+	if info is None or getattr(info, "role_en_US", None) != "check box":
+		return False
+	name = (getattr(info, "name", None) or "").replace("İ", "i").replace("I", "ı").lower()
+	return "klasik" in name
+
+
+def _find_ribbon_tab_bar_info(fg_jc, content_loc):
+	"""Ribbon sekme çubuğu panelini (Görünüm/Giriş sekmeleri) JAB hit-test ile bulur."""
+	if fg_jc is None or content_loc is None:
+		return None
+	scan_x = int(content_loc.left) + 168
+	y_start = int(content_loc.top) + 24
+	y_end = int(content_loc.top) + 96
+	for sy in range(y_start, y_end + 1, 6):
+		try:
+			hit_jc = fg_jc.getAccessibleContextAt(scan_x, sy)
+			info = hit_jc.getAccessibleContextInfo() if hit_jc is not None else None
+		except Exception:
+			continue
+		if info is None:
+			continue
+		if (
+			getattr(info, "role_en_US", None) == "panel"
+			and 16 <= (getattr(info, "height", 0) or 0) <= 28
+			and (getattr(info, "width", 0) or 0) > 500
+		):
+			return info
+	return None
+
+
+def _find_ribbon_classic_checkbox_jc(fg_jc, content_loc, band_top):
+	"""Açık Ribbon şeridi üzerinde 'Klasik görünüme geç' onay kutusunu tarayıp döndürür."""
+	if fg_jc is None or content_loc is None:
+		return (None, None)
+	x_start = int(content_loc.left) + 360
+	x_end = min(
+		int(content_loc.left + content_loc.width) - 20,
+		int(content_loc.left) + 920,
+	)
+	for sy in (
+		int(band_top) + 12,
+		int(band_top) + 30,
+		int(band_top) + 48,
+		int(band_top) + 68,
+	):
+		for sx in range(x_start, x_end + 1, 36):
+			try:
+				hit_jc = fg_jc.getAccessibleContextAt(sx, sy)
+				info = hit_jc.getAccessibleContextInfo() if hit_jc is not None else None
+			except Exception:
+				continue
+			if (
+				_is_classic_view_checkbox_info(info)
+				and (getattr(info, "width", 0) or 0) > 0
+				and (getattr(info, "height", 0) or 0) > 0
+			):
+				return (hit_jc, info)
+	return (None, None)
+
+
 def _format_left_position_tr(left_cm):
 	"""Yalnızca sol kenardan santimetre uzaklığını biçimlendirir."""
 	return f"{_format_cm_tr(left_cm)} cm sayfanın sol kenarından"
@@ -2518,7 +2595,7 @@ class UyapMenuWithCheckBoxesItem(NVDAObject):
 				and target_loc.left > -10000
 				and target_loc.top > -10000
 			):
-				_hover_location(target_loc)
+				_hover_location_fresh(target_loc)
 				return
 		gesture.send()
 
@@ -2691,55 +2768,142 @@ class AppModule(appModuleHandler.AppModule):
 		return controlTypes.State.CHECKED in (getattr(cb, "states", None) or set())
 
 	def toggleClassicView(self, desired_state=None, fg=None):
-		"""Klasik menü görünümü ile Ribbon görünümü arasında geçiş yapar."""
-		menubar, cb = self.findClassicViewCheckBox(fg=fg)
-		if cb is None:
-			ui.message("Klasik görünüm seçeneği bulunamadı")
+		"""Klasik menü görünümü ile Ribbon görünümü arasında Ribbon onay kutusu üzerinden geçiş yapar."""
+		if fg is None:
+			fg = api.getForegroundObject()
+		if fg is None:
+			ui.message("UYAP penceresi bulunamadı")
 			return False
-		was_checked = controlTypes.State.CHECKED in (getattr(cb, "states", None) or set())
-		if desired_state is not None and was_checked == bool(desired_state):
+
+		cur_enabled = self.isClassicViewEnabled(fg=fg)
+		if (
+			desired_state is not None
+			and cur_enabled is not None
+			and cur_enabled == bool(desired_state)
+		):
 			ui.message(
 				"Klasik görünüm zaten açık"
-				if was_checked
+				if cur_enabled
 				else "Ribbon görünümü zaten açık"
 			)
 			return True
-		try:
-			cb.doAction()
-		except Exception as e:
-			logHandler.log.warning(f"UYAP klasik görünüm geçişi başarısız: {e!r}")
-			ui.message("Görünüm değiştirilemedi")
+
+		fg_jc = getattr(fg, "jabContext", None)
+		first_child = getattr(fg, "firstChild", None)
+		content_loc = getattr(first_child, "location", None) or getattr(fg, "location", None)
+		if (
+			fg_jc is None
+			or not hasattr(fg_jc, "getAccessibleContextAt")
+			or content_loc is None
+		):
+			ui.message("Klasik görünüm seçeneği bulunamadı")
 			return False
 
-		self._cachedStatusBar = None
-		self._cachedStatusBarHwnd = None
-		self._cachedToolbars = None
-		self._cachedToolbarsHwnd = None
-
-		def _announce_result():
-			try:
-				checked_after = controlTypes.State.CHECKED in (
-					getattr(cb, "states", None) or set()
+		def _click_ribbon_checkbox(hit_jc, info):
+			tokens = [
+				s.strip().lower()
+				for s in (getattr(info, "states_en_US", "") or "").split(",")
+			]
+			is_checked = "checked" in tokens
+			if desired_state is not None and is_checked == bool(desired_state):
+				ui.message(
+					"Klasik görünüm zaten açık"
+					if is_checked
+					else "Ribbon görünümü zaten açık"
 				)
+				return
+
+			cx = int(info.x + info.width // 2)
+			cy = int(info.y + info.height // 2)
+			winUser.setCursorPos(cx, cy)
+			mouseHandler.doPrimaryClick(releaseDelay=0.05)
+
+			self._cachedStatusBar = None
+			self._cachedStatusBarHwnd = None
+			self._cachedToolbars = None
+			self._cachedToolbarsHwnd = None
+
+			def _announce_result():
+				checked_after = None
+				try:
+					after_info = hit_jc.getAccessibleContextInfo()
+					if after_info is not None:
+						after_tokens = [
+							s.strip().lower()
+							for s in (getattr(after_info, "states_en_US", "") or "").split(",")
+						]
+						checked_after = "checked" in after_tokens
+				except Exception:
+					checked_after = None
+				if checked_after is None:
+					checked_after = self.isClassicViewEnabled(fg=fg)
+
+				menubar = self._findMenuBar(fg=fg)
 				menubar_visible = (
 					menubar is not None
 					and controlTypes.State.INVISIBLE
 					not in (getattr(menubar, "states", None) or set())
 				)
-			except Exception:
-				return
-			if checked_after:
-				if menubar_visible:
-					ui.message("Klasik görünüm açıldı")
+				if checked_after:
+					if menubar_visible:
+						ui.message("Klasik görünüm açıldı")
+					else:
+						ui.message(
+							"Klasik görünüm işaretlendi; etkinleşmesi için editörü kapatıp yeniden açın"
+						)
 				else:
-					ui.message("Klasik görünüm işaretlendi; etkinleşmezse editörü yeniden başlatın")
-			else:
-				ui.message("Ribbon görünümüne geçildi")
+					ui.message("Ribbon görünümüne geçildi")
 
-		try:
-			core.callLater(200, _announce_result)
-		except Exception:
-			_announce_result()
+			try:
+				core.callLater(220, _announce_result)
+			except Exception:
+				_announce_result()
+
+		tab_bar = _find_ribbon_tab_bar_info(fg_jc, content_loc)
+		band_top = (
+			(int(tab_bar.y) + int(tab_bar.height) + 2)
+			if tab_bar is not None
+			else (int(content_loc.top) + 52)
+		)
+		hit_jc, info = _find_ribbon_classic_checkbox_jc(fg_jc, content_loc, band_top)
+		if hit_jc is not None:
+			_click_ribbon_checkbox(hit_jc, info)
+			return True
+
+		if tab_bar is None:
+			if cur_enabled is True:
+				ui.message(
+					"Klasik görünüm zaten açık; Ribbon görünümüne geçmek için Ribbon açık olmalıdır"
+				)
+			else:
+				ui.message("Ribbon görünümü bulunamadı")
+			return False
+
+		tab_y = int(tab_bar.y + tab_bar.height // 2)
+		candidate_offsets = (380, 340, 420, 300, 460, 260, 500, 540)
+
+		def _try_tab(step_idx=0):
+			if step_idx > 0:
+				found_jc, found_info = _find_ribbon_classic_checkbox_jc(
+					fg_jc,
+					content_loc,
+					band_top,
+				)
+				if found_jc is not None:
+					_click_ribbon_checkbox(found_jc, found_info)
+					return
+			if step_idx >= len(candidate_offsets):
+				ui.message("Ribbon üzerinde Klasik görünüme geç seçeneği bulunamadı")
+				return
+			tx = int(content_loc.left) + candidate_offsets[step_idx]
+			winUser.setCursorPos(tx, tab_y)
+			mouseHandler.doPrimaryClick(releaseDelay=0.03)
+			try:
+				core.callLater(110, lambda: _try_tab(step_idx + 1))
+			except Exception:
+				_try_tab(step_idx + 1)
+
+		_try_tab(0)
 		return True
 
 	def _checkAndPromptClassicView(self, hwnd):
