@@ -14,9 +14,7 @@
 - **NVDA Ayarlar kategorisi (`NVDA > Tercihler > Ayarlar > UYAP Doküman Editörü`):** Paragraf dolaşımı, paragraf seçimi, Word hizalama kısayolları ve metrik ölçü seçimleri için açıklamalı onay kutuları.
 
 ## Test Edilecekler
-- `Ctrl+Shift+Yukarı` / `Ctrl+Shift+Aşağı` ile ileri/geri paragraf paragraf metin seçimi, seçimi geri küçültme (shrink) ve NVDA'nın seçilen/seçimi kaldırılan metni doğru seslendirmesi.
-- Paragraf seçimi açıkken Word uyumlu yazı boyutu kısayollarının (`Ctrl+Ü` / `Ctrl+Ğ`, `Ctrl+Shift+<` / `Ctrl+<`, `Ctrl+]` / `Ctrl+[`) UYAP'ta yazı tipi boyutunu değiştirip yeni punto değerini seslendirmesi.
-- `NVDA > Tercihler > Ayarlar > UYAP Doküman Editörü` altındaki `Kontrol+Shift+Yukarı/Aşağı ile paragraf paragraf metin seçimini etkinleştir` onay kutusu kapatıldığında `Ctrl+Shift+Yukarı/Aşağı` kısayollarının UYAP'ın varsayılan punto büyütme/küçültme davranışına dönmesi.
+- Şu an bekleyen test maddesi yok.
 
 ## İleride Yapılacaklar
 - Numaralandırma ve liste gibi özel alt menülerde NVDA odak/hareket takılmasının incelenip çözülmesi.
