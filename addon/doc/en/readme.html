@@ -74,6 +74,7 @@
         <li>Reports caret position in centimeters (<code>Tab</code>, <code>Shift+Tab</code>, <code>NVDA+Delete</code>) and announces automatic page changes.</li>
         <li>Adds Word-style paragraph navigation, paragraph selection, page navigation (<code>Ctrl+PageUp</code> / <code>Ctrl+PageDown</code>), alignment shortcuts, font size shortcuts, formatting speech feedback, and enhanced <code>NVDA+F</code> formatting reporting.</li>
         <li>Detects inaccessible Ribbon mode on startup and provides a portable Classic View toggle via <code>NVDA+Alt+K</code>.</li>
+        <li>Checks petition header colon, indented continuation, and hanging-indent alignment within 3 mm tolerance via <code>NVDA+Alt+H</code>.</li>
         <li>Includes a dedicated settings category under NVDA Preferences &gt; Settings.</li>
       </ul>
     </section>
@@ -116,6 +117,10 @@
           <tr>
             <td><kbd>NVDA+Alt+K</kbd></td>
             <td>Toggles Classic View vs. Ribbon mode in <code>~/.uki/acilisDegerleri.xml</code> (requires restarting UYAP).</td>
+          </tr>
+          <tr>
+            <td><kbd>NVDA+Alt+H</kbd></td>
+            <td>Checks heading, colon (<code>:</code>), indented continuation row, and wrapped hanging-indent alignment in selected petition metadata within a 3 mm tolerance (single press for spoken summary, double press for detailed browseable report).</td>
           </tr>
           <tr>
             <td><kbd>Tab</kbd> / <kbd>Shift+Tab</kbd></td>

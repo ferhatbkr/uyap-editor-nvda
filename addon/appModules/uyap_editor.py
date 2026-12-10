@@ -24,7 +24,7 @@ import ui
 import winUser
 from NVDAObjects import NVDAObject
 from NVDAObjects.JAB import JABTextInfo
-from scriptHandler import script
+from scriptHandler import getLastScriptRepeatCount, script
 
 _SCRIPT_CATEGORY = "UYAP Doküman Editörü"
 
@@ -719,6 +719,248 @@ def _format_page_position_tr(left_cm, top_cm):
 		f"{_format_cm_tr(left_cm)} cm sayfanın sol kenarından, "
 		f"{_format_cm_tr(top_cm)} cm sayfanın üst kenarından"
 	)
+
+
+_KUNYE_ALIGN_TOLERANCE_CM = 0.30
+_KUNYE_MAX_PARAGRAPHS = 200
+
+
+def _truncate_label(text, max_len=28):
+	"""Etiket metnindeki fazla boşlukları temizler ve gerekirse kısaltır."""
+	cleaned = " ".join((text or "").replace("\t", " ").split())
+	if len(cleaned) > max_len:
+		return cleaned[: max_len - 1].rstrip() + "…"
+	return cleaned
+
+
+def _pick_reference_cm(values, tolerance_cm=_KUNYE_ALIGN_TOLERANCE_CM):
+	"""En yoğun hiza kümesinin ortanca değerini (cm) referans olarak seçer."""
+	valid = [v for v in values if v is not None]
+	if not valid:
+		return None
+	best_cluster = None
+	for v in valid:
+		cluster = [x for x in valid if abs(x - v) <= tolerance_cm]
+		if best_cluster is None or len(cluster) > len(best_cluster):
+			best_cluster = cluster
+	best_cluster.sort()
+	return best_cluster[len(best_cluster) // 2]
+
+
+def _classify_kunye_paragraph(para_text):
+	"""Paragrafı künye satırı ('colon_row'), devam satırı ('continuation_row') veya None olarak sınıflandırır."""
+	if not para_text or not para_text.strip():
+		return None
+	leading_ws_len = len(para_text) - len(para_text.lstrip(" \t"))
+	leading_ws = para_text[:leading_ws_len]
+	colon_idx = para_text.find(":")
+	if colon_idx != -1:
+		before = para_text[:colon_idx].strip()
+		after_raw = para_text[colon_idx + 1 :]
+		after = after_raw.strip()
+		if not before or not after:
+			return None
+		if leading_ws.count("\t") >= 2:
+			return {
+				"kind": "continuation_row",
+				"first_nonws_idx": leading_ws_len,
+				"label": _truncate_label(para_text.strip()),
+			}
+		if len(before) > 50:
+			return None
+		value_idx = colon_idx + 1 + (len(after_raw) - len(after_raw.lstrip(" \t")))
+		return {
+			"kind": "colon_row",
+			"first_nonws_idx": leading_ws_len,
+			"colon_idx": colon_idx,
+			"value_idx": value_idx,
+			"label": _truncate_label(before),
+		}
+	if "\t" in leading_ws or len(leading_ws) >= 4:
+		return {
+			"kind": "continuation_row",
+			"first_nonws_idx": leading_ws_len,
+			"label": _truncate_label(para_text.strip()),
+		}
+	return None
+
+
+def _analyze_kunye_alignment(rows, tolerance_cm=_KUNYE_ALIGN_TOLERANCE_CM):
+	"""Ölçülmüş künye satırlarının hizasını denetler; (sesli_ozet, detay_raporu) döndürür."""
+	colon_rows = [r for r in rows if r.get("kind") == "colon_row"]
+	cont_rows = [r for r in rows if r.get("kind") == "continuation_row"]
+	if not colon_rows:
+		return (
+			"Seçili metinde hizalaması kontrol edilecek iki noktalı künye satırı bulunamadı.",
+			None,
+		)
+	has_wraps = any(r.get("wrap_cm") is not None for r in colon_rows)
+	if len(colon_rows) < 2 and not has_wraps and not cont_rows:
+		return ("Karşılaştırma için en az iki künye satırı seçilmelidir.", None)
+
+	label_ref = _pick_reference_cm([r.get("label_cm") for r in colon_rows], tolerance_cm)
+	colon_ref = _pick_reference_cm([r.get("colon_cm") for r in colon_rows], tolerance_cm)
+	value_ref = _pick_reference_cm([r.get("value_cm") for r in colon_rows], tolerance_cm)
+
+	if colon_ref is not None and value_ref is not None:
+		zone_min, zone_max = min(colon_ref, value_ref), max(colon_ref, value_ref)
+	else:
+		ref_single = colon_ref if colon_ref is not None else value_ref
+		zone_min = zone_max = ref_single
+
+	def _zone_diff(val, z_min, z_max):
+		if val is None or z_min is None or z_max is None:
+			return 0.0
+		if val < z_min:
+			return val - z_min
+		if val > z_max:
+			return val - z_max
+		return 0.0
+
+	def _dir_tr(diff):
+		return "sağda" if diff > 0 else "solda"
+
+	issues = []
+	for r in rows:
+		lbl = r.get("label") or "Satır"
+		if r.get("kind") == "colon_row":
+			l_cm = r.get("label_cm")
+			if l_cm is not None and label_ref is not None:
+				diff = l_cm - label_ref
+				if abs(diff) > tolerance_cm:
+					issues.append(
+						(
+							f"'{lbl}' başlığı {_format_cm_tr(abs(diff))} cm {_dir_tr(diff)}",
+							f"'{lbl}' başlığı {_format_cm_tr(abs(diff))} cm {_dir_tr(diff)} "
+							f"({_format_cm_tr(l_cm)} cm, referans {_format_cm_tr(label_ref)} cm)",
+						)
+					)
+
+			c_cm = r.get("colon_cm")
+			colon_misaligned = False
+			if c_cm is not None and colon_ref is not None:
+				diff = c_cm - colon_ref
+				if abs(diff) > tolerance_cm:
+					colon_misaligned = True
+					issues.append(
+						(
+							f"'{lbl}' iki noktası {_format_cm_tr(abs(diff))} cm {_dir_tr(diff)}",
+							f"'{lbl}' iki noktası {_format_cm_tr(abs(diff))} cm {_dir_tr(diff)} "
+							f"({_format_cm_tr(c_cm)} cm, referans {_format_cm_tr(colon_ref)} cm)",
+						)
+					)
+
+			v_cm = r.get("value_cm")
+			if not colon_misaligned and v_cm is not None and value_ref is not None:
+				diff = v_cm - value_ref
+				if abs(diff) > tolerance_cm:
+					issues.append(
+						(
+							f"'{lbl}' iki nokta sonrası metni {_format_cm_tr(abs(diff))} cm {_dir_tr(diff)}",
+							f"'{lbl}' iki nokta sonrası metni {_format_cm_tr(abs(diff))} cm {_dir_tr(diff)} "
+							f"({_format_cm_tr(v_cm)} cm, referans {_format_cm_tr(value_ref)} cm)",
+						)
+					)
+
+			w_cm = r.get("wrap_cm")
+			if w_cm is not None and zone_min is not None:
+				diff = _zone_diff(w_cm, zone_min, zone_max)
+				if abs(diff) > tolerance_cm:
+					ref_show = colon_ref if colon_ref is not None else zone_min
+					issues.append(
+						(
+							f"'{lbl}' alt satır girintisi {_format_cm_tr(abs(diff))} cm {_dir_tr(diff)}",
+							f"'{lbl}' alt satır girintisi {_format_cm_tr(abs(diff))} cm {_dir_tr(diff)} "
+							f"({_format_cm_tr(w_cm)} cm, beklenen hiza {_format_cm_tr(ref_show)} cm)",
+						)
+					)
+		elif r.get("kind") == "continuation_row":
+			cont_cm = r.get("cont_cm")
+			if cont_cm is not None and zone_min is not None:
+				diff = _zone_diff(cont_cm, zone_min, zone_max)
+				if abs(diff) > tolerance_cm:
+					ref_show = value_ref if value_ref is not None else zone_min
+					issues.append(
+						(
+							f"'{lbl}' devam satırı {_format_cm_tr(abs(diff))} cm {_dir_tr(diff)}",
+							f"'{lbl}' devam satırı {_format_cm_tr(abs(diff))} cm {_dir_tr(diff)} "
+							f"({_format_cm_tr(cont_cm)} cm, beklenen hiza {_format_cm_tr(ref_show)} cm)",
+						)
+					)
+			w_cm = r.get("wrap_cm")
+			if w_cm is not None and zone_min is not None:
+				diff = _zone_diff(w_cm, zone_min, zone_max)
+				if abs(diff) > tolerance_cm:
+					ref_show = value_ref if value_ref is not None else zone_min
+					issues.append(
+						(
+							f"'{lbl}' alt satır girintisi {_format_cm_tr(abs(diff))} cm {_dir_tr(diff)}",
+							f"'{lbl}' alt satır girintisi {_format_cm_tr(abs(diff))} cm {_dir_tr(diff)} "
+							f"({_format_cm_tr(w_cm)} cm, beklenen hiza {_format_cm_tr(ref_show)} cm)",
+						)
+					)
+
+	total_checked = len(colon_rows) + len(cont_rows)
+	ref_parts = []
+	if label_ref is not None:
+		ref_parts.append(f"başlıklar {_format_cm_tr(label_ref)} cm")
+	if colon_ref is not None:
+		ref_parts.append(f"iki nokta {_format_cm_tr(colon_ref)} cm")
+	if value_ref is not None:
+		ref_parts.append(f"metin başlangıcı {_format_cm_tr(value_ref)} cm")
+
+	if not issues:
+		short_refs = [p for p in ref_parts[:2]]
+		ref_note = f" ({', '.join(short_refs)})" if short_refs else ""
+		summary_speech = f"Hizalama düzgün. {total_checked} satır kontrol edildi{ref_note}."
+	elif len(issues) <= 3:
+		joined = "; ".join(s for s, _ in issues)
+		summary_speech = f"{len(issues)} hizalama farkı bulundu: {joined}. Ayrıntılar için iki kez basın."
+	else:
+		summary_speech = (
+			f"{len(issues)} hizalama farkı bulundu. "
+			f"İlk ikisi: {issues[0][0]}; {issues[1][0]}. "
+			"Tüm ayrıntılar için iki kez basın."
+		)
+
+	report_lines = [
+		"Künye Hizalama Raporu",
+		f"Kontrol edilen satır: {total_checked} ({len(colon_rows)} başlık, {len(cont_rows)} devam satırı)",
+		f"Tolerans: ±{_format_cm_tr(tolerance_cm)} cm (3 mm)",
+	]
+	if ref_parts:
+		report_lines.append("Referans konumlar: " + ", ".join(ref_parts))
+	report_lines.append("")
+	if not issues:
+		report_lines.append("Sonuç: Seçili künye satırlarında belirgin hizalama farkı bulunmadı.")
+	else:
+		report_lines.append(f"Tespit Edilen Farklar ({len(issues)}):")
+		for idx, (_, detail_txt) in enumerate(issues, 1):
+			report_lines.append(f"{idx}. {detail_txt}")
+	report_lines.append("")
+	report_lines.append("Ölçülen Satırlar:")
+	for idx, r in enumerate(rows, 1):
+		lbl = r.get("label") or f"Satır {idx}"
+		if r.get("kind") == "colon_row":
+			parts = []
+			if r.get("label_cm") is not None:
+				parts.append(f"başlık {_format_cm_tr(r['label_cm'])} cm")
+			if r.get("colon_cm") is not None:
+				parts.append(f"iki nokta {_format_cm_tr(r['colon_cm'])} cm")
+			if r.get("value_cm") is not None:
+				parts.append(f"metin {_format_cm_tr(r['value_cm'])} cm")
+			if r.get("wrap_cm") is not None:
+				parts.append(f"alt satır {_format_cm_tr(r['wrap_cm'])} cm")
+			report_lines.append(f"- {lbl}: {', '.join(parts)}")
+		else:
+			parts = []
+			if r.get("cont_cm") is not None:
+				parts.append(f"başlangıç {_format_cm_tr(r['cont_cm'])} cm")
+			if r.get("wrap_cm") is not None:
+				parts.append(f"alt satır {_format_cm_tr(r['wrap_cm'])} cm")
+			report_lines.append(f"- {lbl} (devam): {', '.join(parts)}")
+
+	return (summary_speech, "\n".join(report_lines))
 
 
 def _collect_static_texts(obj, max_depth=4):
@@ -2139,6 +2381,189 @@ class UyapDocumentEditor(NVDAObject):
 	)
 	def script_alignJustify(self, gesture):
 		self._applyAlignment(3)
+
+	def _checkKunyeAlignment(self, show_details=False):
+		"""Seçili künye satırlarındaki başlık, iki nokta, devam ve asılı girinti hizalarını kontrol eder."""
+		try:
+			sel_ti = self.makeTextInfo(textInfos.POSITION_SELECTION)
+			sel_start = sel_ti.bookmark.startOffset
+			sel_end = sel_ti.bookmark.endOffset
+			story_len = sel_ti._getStoryLength()
+		except Exception as e:
+			logHandler.log.warning(f"UYAP künye hizalama seçimi okunamadı: {e!r}")
+			ui.message("Seçili metin bilgisi alınamadı.")
+			return
+
+		if sel_start == sel_end or story_len <= 0:
+			ui.message("Lütfen önce hizalamasını kontrol etmek istediğiniz künye metnini seçin.")
+			return
+
+		cached = getattr(self, "_lastAlignmentCheck", None)
+		if (
+			show_details
+			and cached is not None
+			and cached[0] == sel_start
+			and cached[1] == sel_end
+		):
+			if cached[3]:
+				ui.browseableMessage(cached[3], title="Künye Hizalama Raporu", isHtml=False)
+			else:
+				ui.message(cached[2])
+			return
+
+		doc_loc = getattr(self, "location", None)
+		if (
+			doc_loc is None
+			or doc_loc.left <= -10000
+			or doc_loc.top <= _MIN_VALID_Y
+			or doc_loc.width <= 0
+			or doc_loc.height <= 0
+		):
+			ui.message("Belge penceresi konumu alınamadığı için hizalama ölçülemedi.")
+			return
+
+		self._pageMetricsCache = None
+		total_pages, paper_w_cm, paper_h_cm = self._getPageMetrics(doc_loc.height)
+
+		try:
+			raw_sel = sel_ti._getTextRange(sel_start, sel_end)
+		except Exception:
+			raw_sel = ""
+		eff_end = sel_end
+		idx_tail = len(raw_sel) - 1
+		while eff_end > sel_start and idx_tail >= 0 and raw_sel[idx_tail] in ("\r", "\n"):
+			eff_end -= 1
+			idx_tail -= 1
+
+		exp_start, _ = _find_paragraph_offsets(sel_ti._getTextRange, story_len, sel_start)
+		_, exp_end = _find_paragraph_offsets(
+			sel_ti._getTextRange,
+			story_len,
+			max(exp_start, eff_end - 1),
+		)
+
+		try:
+			block_text = sel_ti._getTextRange(exp_start, exp_end)
+		except Exception as e:
+			logHandler.log.warning(f"UYAP künye blok metni okunamadı: {e!r}")
+			ui.message("Seçili metin okunamadı.")
+			return
+
+		paragraphs = []
+		pos = 0
+		n_text = len(block_text)
+		while pos <= n_text and len(paragraphs) < _KUNYE_MAX_PARAGRAPHS:
+			nl = block_text.find("\n", pos)
+			if nl == -1:
+				end_pos = n_text
+				next_pos = n_text + 1
+			else:
+				end_pos = nl
+				next_pos = nl + 1
+			p_slice = block_text[pos:end_pos]
+			if p_slice.endswith("\r"):
+				p_slice = p_slice[:-1]
+				end_pos -= 1
+			if end_pos > pos:
+				paragraphs.append((exp_start + pos, exp_start + end_pos, p_slice))
+			pos = next_pos
+
+		def _cm_and_y_at(off):
+			try:
+				off_ti = self.makeTextInfo(textInfos.offsets.Offsets(off, off))
+			except Exception:
+				return (None, None)
+			pt = self._getPointForTextInfo(off_ti)
+			if pt is None:
+				return (None, None)
+			cm = _compute_page_cm(
+				pt[0],
+				pt[1],
+				doc_loc.left,
+				doc_loc.top,
+				doc_loc.width,
+				doc_loc.height,
+				total_pages,
+				paper_w_cm,
+				paper_h_cm,
+			)
+			if cm is None:
+				return (None, None)
+			return (cm[0], pt[1])
+
+		def _find_wrapped_line_cm(p_start, p_end, p_text, first_line_y):
+			try:
+				l1_ti = self.makeTextInfo(textInfos.offsets.Offsets(p_start, p_start))
+				l1_ti.expand(textInfos.UNIT_LINE)
+				l1_end = l1_ti.bookmark.endOffset
+			except Exception:
+				return None
+			if l1_end <= p_start or l1_end >= p_end:
+				return None
+			rel = l1_end - p_start
+			while rel < len(p_text) and p_text[rel] in (" ", "\t"):
+				rel += 1
+			if rel >= len(p_text):
+				return None
+			w_cm, w_y = _cm_and_y_at(p_start + rel)
+			if w_cm is None:
+				return None
+			if first_line_y is not None and w_y is not None and w_y <= first_line_y + 2:
+				return None
+			return w_cm
+
+		rows = []
+		seen_colon_row = False
+		for p_start, p_end, p_text in paragraphs:
+			info = _classify_kunye_paragraph(p_text)
+			if info is None:
+				continue
+			if info["kind"] == "colon_row":
+				seen_colon_row = True
+				label_cm, label_y = _cm_and_y_at(p_start + info["first_nonws_idx"])
+				colon_cm, colon_y = _cm_and_y_at(p_start + info["colon_idx"])
+				value_cm, value_y = _cm_and_y_at(p_start + info["value_idx"])
+				first_y = colon_y if colon_y is not None else (label_y if label_y is not None else value_y)
+				wrap_cm = _find_wrapped_line_cm(p_start, p_end, p_text, first_y)
+				rows.append(
+					{
+						"kind": "colon_row",
+						"label": info["label"],
+						"label_cm": label_cm,
+						"colon_cm": colon_cm,
+						"value_cm": value_cm,
+						"wrap_cm": wrap_cm,
+					}
+				)
+			elif info["kind"] == "continuation_row" and seen_colon_row:
+				cont_cm, cont_y = _cm_and_y_at(p_start + info["first_nonws_idx"])
+				wrap_cm = _find_wrapped_line_cm(p_start, p_end, p_text, cont_y)
+				rows.append(
+					{
+						"kind": "continuation_row",
+						"label": info["label"],
+						"cont_cm": cont_cm,
+						"wrap_cm": wrap_cm,
+					}
+				)
+
+		summary_speech, detail_report = _analyze_kunye_alignment(rows)
+		self._lastAlignmentCheck = (sel_start, sel_end, summary_speech, detail_report)
+		if show_details and detail_report:
+			ui.browseableMessage(detail_report, title="Künye Hizalama Raporu", isHtml=False)
+		else:
+			ui.message(summary_speech)
+
+	@script(
+		gesture="kb:NVDA+alt+h",
+		description=(
+			"Seçili künye metnindeki başlık, iki nokta ve alt satır hizalamalarını "
+			"kontrol eder (iki kez basıldığında ayrıntılı rapor açar)"
+		),
+		category=_SCRIPT_CATEGORY,
+	)
+	def script_checkColonAlignment(self, gesture):
+		self._checkKunyeAlignment(show_details=getLastScriptRepeatCount() >= 1)
 
 	@script(
 		gestures=["kb:applications", "kb:shift+f10"],

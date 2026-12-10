@@ -19,6 +19,7 @@ Java Access Bridge (JAB) tabanlı **UYAP Doküman Editörü** uygulaması için 
 - **Sayfa dolaşımı (`Ctrl+PageUp` / `Ctrl+PageDown`):** Word'deki gibi doğrudan önceki veya sonraki sayfanın başına gider, sayfa numarasını ve sayfanın ilk satırını okur.
 - **Word uyumlu biçimlendirme, hizalama ve `NVDA+F`:** Kalın (`Ctrl+K`), italik (`Ctrl+T`), altı çizili (`Ctrl+Shift+A`), harf modu (`Shift+F3`), yazı boyutu (`Ctrl+Ü/Ğ`, `Ctrl+Shift+</<`, `Ctrl+]/[`, `Ctrl+Shift+./,`), hizalama (`Ctrl+L/E/R/J` ve her zaman açık `Ctrl+Alt+L/E/R/J`), girinti (`Ctrl+Shift+Q/I`), biçim kopyalama (`Ctrl+Shift+B`), boşluk işaretleri (`Ctrl+W`), kaydetme (`Ctrl+S`) bildirimleri ve `NVDA+F` için hizalama/girinti desteği.
 - **Klasik Görünüm algılama ve `NVDA+Alt+K`:** Erişilemeyen Ribbon arayüzünde açılış algılandığında klasik menüye geçmeyi önerebilir; `NVDA+Alt+K` ile taşınabilir olarak `~/.uki/acilisDegerleri.xml` dosyasında `classicMenu` ayarını günceller (uygulamayı yeniden başlatınca etkinleşir).
+- **Künye hizalama kontrolü (`NVDA+Alt+H`):** Seçili dilekçe künyesindeki başlıkların, `:` karakterlerinin, devam satırlarının ve alt satıra taşan asılı girintilerin hizasını 3 mm toleransla kontrol eder; tek basışta sesli özet verir, hızlıca iki kez basıldığında ok tuşlarıyla okunabilir ayrıntılı rapor açar.
 
 ## Kurulum
 
