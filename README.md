@@ -3,7 +3,7 @@
 Java Access Bridge (JAB) tabanlı **UYAP Doküman Editörü** uygulaması için erişilebilirlik ve Word uyumlu düzenleme deneyimi sunan NVDA eklentisi.
 
 - **Eklenti kimliği (`name`):** `uyapEditor`
-- **Sürüm:** `1.0.0`
+- **Sürüm:** `1.1.0`
 - **Geliştirici:** Av. Ferhat Bakıroğlu (`audivisplayer@gmail.com`)
 - **Uyumluluk:** NVDA 2024.1 ve üzeri (NVDA 2026.3.2 üzerinde test edilmiştir)
 - **Lisans:** Apache License 2.0 ([LICENSE](LICENSE))
@@ -19,7 +19,7 @@ Java Access Bridge (JAB) tabanlı **UYAP Doküman Editörü** uygulaması için 
 - **Sayfa dolaşımı (`Ctrl+PageUp` / `Ctrl+PageDown`):** Word'deki gibi doğrudan önceki veya sonraki sayfanın başına gider, sayfa numarasını ve sayfanın ilk satırını okur.
 - **Word uyumlu biçimlendirme, hizalama ve `NVDA+F`:** Kalın (`Ctrl+K`), italik (`Ctrl+T`), altı çizili (`Ctrl+Shift+A`), harf modu (`Shift+F3`), yazı boyutu (`Ctrl+Ü/Ğ`, `Ctrl+Shift+</<`, `Ctrl+]/[`, `Ctrl+Shift+./,`), hizalama (`Ctrl+L/E/R/J` ve her zaman açık `Ctrl+Alt+L/E/R/J`), girinti (`Ctrl+Shift+Q/I`), biçim kopyalama (`Ctrl+Shift+B`), boşluk işaretleri (`Ctrl+W`), kaydetme (`Ctrl+S`) bildirimleri ve `NVDA+F` için hizalama/girinti desteği.
 - **Klasik Görünüm algılama ve `NVDA+Alt+K`:** Erişilemeyen Ribbon arayüzünde açılış algılandığında klasik menüye geçmeyi önerebilir; `NVDA+Alt+K` ile taşınabilir olarak `~/.uki/acilisDegerleri.xml` dosyasında `classicMenu` ayarını günceller (uygulamayı yeniden başlatınca etkinleşir).
-- **Künye hizalama kontrolü (`NVDA+Alt+H`):** Seçili dilekçe künyesindeki başlıkların, `:` karakterlerinin, devam satırlarının ve alt satıra taşan asılı girintilerin hizasını 3 mm toleransla kontrol eder; tek basışta sesli özet verir, hızlıca iki kez basıldığında ok tuşlarıyla okunabilir ayrıntılı rapor açar.
+- **Künye hizalama kontrolü (`NVDA+Alt+H`):** Seçili dilekçe künyesindeki başlıkların, ayraçların (`:`), devam satırlarının ve alt satıra taşan asılı girintilerin hizasını 3 mm toleransla kontrol eder; tek basışta sesli özet verir, hızlıca iki kez basıldığında ok tuşlarıyla okunabilir ayrıntılı rapor açar.
 
 ## Kurulum
 
@@ -38,7 +38,7 @@ Ek bir üçüncü parti bağımlılık olmadan yalnızca Python 3 kullanarak `.n
 python build_addon.py
 ```
 
-Bu komut `addon/manifest.ini` içindeki sürüm bilgisini doğrular, Python dosyalarını sözdizimi/derleme denetiminden geçirir ve `dist/uyapEditor-1.0.0.nvda-addon` paketini üretir. Paketleme yolunu değiştirmek için `--output` parametresini kullanabilirsiniz.
+Bu komut `addon/manifest.ini` içindeki sürüm bilgisini doğrular, Python dosyalarını sözdizimi/derleme denetiminden geçirir ve `dist/uyapEditor-1.1.0.nvda-addon` paketini üretir. Paketleme yolunu değiştirmek için `--output` parametresini kullanabilirsiniz.
 
 ## NVDA Ayarları
 
