@@ -760,7 +760,9 @@ def _classify_kunye_paragraph(para_text):
 		after = after_raw.strip()
 		if not before or not after:
 			return None
-		if leading_ws.count("\t") >= 2:
+		if ("\t" in leading_ws or len(leading_ws) >= 4) and (
+			"\t" not in para_text[leading_ws_len:colon_idx]
+		):
 			return {
 				"kind": "continuation_row",
 				"first_nonws_idx": leading_ws_len,
@@ -791,7 +793,7 @@ def _analyze_kunye_alignment(rows, tolerance_cm=_KUNYE_ALIGN_TOLERANCE_CM):
 	cont_rows = [r for r in rows if r.get("kind") == "continuation_row"]
 	if not colon_rows:
 		return (
-			"Seçili metinde hizalaması kontrol edilecek iki noktalı künye satırı bulunamadı.",
+			"Seçili metinde hizalaması kontrol edilecek ayraçlı (:) künye satırı bulunamadı.",
 			None,
 		)
 	has_wraps = any(r.get("wrap_cm") is not None for r in colon_rows)
@@ -844,8 +846,8 @@ def _analyze_kunye_alignment(rows, tolerance_cm=_KUNYE_ALIGN_TOLERANCE_CM):
 					colon_misaligned = True
 					issues.append(
 						(
-							f"'{lbl}' iki noktası {_format_cm_tr(abs(diff))} cm {_dir_tr(diff)}",
-							f"'{lbl}' iki noktası {_format_cm_tr(abs(diff))} cm {_dir_tr(diff)} "
+							f"'{lbl}' ayracı {_format_cm_tr(abs(diff))} cm {_dir_tr(diff)}",
+							f"'{lbl}' ayracı {_format_cm_tr(abs(diff))} cm {_dir_tr(diff)} "
 							f"({_format_cm_tr(c_cm)} cm, referans {_format_cm_tr(colon_ref)} cm)",
 						)
 					)
@@ -856,8 +858,8 @@ def _analyze_kunye_alignment(rows, tolerance_cm=_KUNYE_ALIGN_TOLERANCE_CM):
 				if abs(diff) > tolerance_cm:
 					issues.append(
 						(
-							f"'{lbl}' iki nokta sonrası metni {_format_cm_tr(abs(diff))} cm {_dir_tr(diff)}",
-							f"'{lbl}' iki nokta sonrası metni {_format_cm_tr(abs(diff))} cm {_dir_tr(diff)} "
+							f"'{lbl}' ayraç sonrası metni {_format_cm_tr(abs(diff))} cm {_dir_tr(diff)}",
+							f"'{lbl}' ayraç sonrası metni {_format_cm_tr(abs(diff))} cm {_dir_tr(diff)} "
 							f"({_format_cm_tr(v_cm)} cm, referans {_format_cm_tr(value_ref)} cm)",
 						)
 					)
@@ -905,7 +907,7 @@ def _analyze_kunye_alignment(rows, tolerance_cm=_KUNYE_ALIGN_TOLERANCE_CM):
 	if label_ref is not None:
 		ref_parts.append(f"başlıklar {_format_cm_tr(label_ref)} cm")
 	if colon_ref is not None:
-		ref_parts.append(f"iki nokta {_format_cm_tr(colon_ref)} cm")
+		ref_parts.append(f"ayraç {_format_cm_tr(colon_ref)} cm")
 	if value_ref is not None:
 		ref_parts.append(f"metin başlangıcı {_format_cm_tr(value_ref)} cm")
 
@@ -946,7 +948,7 @@ def _analyze_kunye_alignment(rows, tolerance_cm=_KUNYE_ALIGN_TOLERANCE_CM):
 			if r.get("label_cm") is not None:
 				parts.append(f"başlık {_format_cm_tr(r['label_cm'])} cm")
 			if r.get("colon_cm") is not None:
-				parts.append(f"iki nokta {_format_cm_tr(r['colon_cm'])} cm")
+				parts.append(f"ayraç {_format_cm_tr(r['colon_cm'])} cm")
 			if r.get("value_cm") is not None:
 				parts.append(f"metin {_format_cm_tr(r['value_cm'])} cm")
 			if r.get("wrap_cm") is not None:
