@@ -1,0 +1,54 @@
+name: Release NVDA Add-on
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build .nvda-addon package
+        run: python build_addon.py
+
+      - name: Prepare release notes
+        run: |
+          python - <<'EOF'
+          import hashlib, pathlib, build_addon
+          manifest = build_addon.parse_manifest(pathlib.Path("addon/manifest.ini"))
+          pkg = sorted(pathlib.Path("dist").glob("*.nvda-addon"))[0]
+          sha256 = hashlib.sha256(pkg.read_bytes()).hexdigest()
+          notes = [
+              manifest.get("changelog", f"Sürüm {manifest['version']}").strip(),
+              "",
+              f"**Dosya:** `{pkg.name}`",
+              f"**SHA256:** `{sha256}`",
+          ]
+          pathlib.Path("RELEASE_NOTES.md").write_text("\n".join(notes) + "\n", encoding="utf-8")
+          EOF
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG_NAME="${GITHUB_REF_NAME}"
+          if gh release view "$TAG_NAME" >/dev/null 2>&1; then
+            gh release upload "$TAG_NAME" dist/*.nvda-addon --clobber
+          else
+            gh release create "$TAG_NAME" dist/*.nvda-addon \
+              --title "UYAP Doküman Editörü İyileştirmeleri ${TAG_NAME}" \
+              --notes-file RELEASE_NOTES.md
+          fi
