@@ -3,29 +3,14 @@
 
 import wx
 
-import api
 import appModuleHandler
 import config
 import globalPluginHandler
 import gui
 from gui import guiHelper, settingsDialogs
-from scriptHandler import getLastScriptRepeatCount, script
-import ui
 
 UYAP_APP_NAME = "uyap doküman editörü"
 UYAP_MODULE_NAME = "uyap_editor"
-_SCRIPT_CATEGORY = "UYAP Doküman Editörü"
-
-
-def _is_nvda_gesture(gesture):
-	"""Hareketin NVDA değiştirici tuşunu içerip içermediğini döndürür."""
-	mod_names = [str(m).lower() for m in (getattr(gesture, "modifierNames", None) or ())]
-	if "nvda" in mod_names:
-		return True
-	for ident in getattr(gesture, "identifiers", None) or ():
-		if "nvda+" in str(ident).lower():
-			return True
-	return False
 
 _CONF_SECTION = "uyapEditor"
 _CONF_SPEC = {
@@ -144,8 +129,6 @@ class UyapEditorSettingsPanel(settingsDialogs.SettingsPanel):
 class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 	"""UYAP Doküman Editörü uygulama adını uyap_editor modülüne bağlar ve ayar panelini ekler."""
 
-	scriptCategory = _SCRIPT_CATEGORY
-
 	def __init__(self, *args, **kwargs):
 		super().__init__(*args, **kwargs)
 		_ensure_config_spec()
@@ -171,54 +154,3 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		except Exception:
 			pass
 		super().terminate(*args, **kwargs)
-
-	def _getUyapAppModule(self):
-		"""Odaktaki veya ön plandaki pencereye ait uyap_editor AppModule nesnesini döndürür."""
-		for getter in (api.getFocusObject, api.getForegroundObject):
-			try:
-				obj = getter()
-			except Exception:
-				obj = None
-			am = getattr(obj, "appModule", None) if obj is not None else None
-			if am is not None and hasattr(am, "toggleClassicView"):
-				return am
-		return None
-
-	@script(
-		gesture="kb:NVDA+alt+k",
-		description="Klasik menü ile Ribbon görünümü arasında geçiş yapar",
-		category=_SCRIPT_CATEGORY,
-	)
-	def script_toggleClassicView(self, gesture):
-		am = self._getUyapAppModule()
-		if am is not None:
-			am.toggleClassicView()
-			return
-		if not _is_nvda_gesture(gesture) and hasattr(gesture, "send"):
-			gesture.send()
-			return
-		ui.message("Bu komut yalnızca UYAP Doküman Editörü etkinken kullanılabilir.")
-
-	@script(
-		gesture="kb:NVDA+alt+h",
-		description=(
-			"Seçili künye metnindeki başlık, ayraç ve alt satır hizalamalarını "
-			"kontrol eder (iki kez basıldığında ayrıntılı rapor açar)"
-		),
-		category=_SCRIPT_CATEGORY,
-	)
-	def script_checkColonAlignment(self, gesture):
-		try:
-			focus = api.getFocusObject()
-		except Exception:
-			focus = None
-		if focus is not None and hasattr(focus, "_checkKunyeAlignment"):
-			focus._checkKunyeAlignment(show_details=getLastScriptRepeatCount() >= 1)
-			return
-		if self._getUyapAppModule() is not None:
-			ui.message("Künye hizalama kontrolü için önce UYAP belge metninde ilgili alanı seçin.")
-			return
-		if not _is_nvda_gesture(gesture) and hasattr(gesture, "send"):
-			gesture.send()
-			return
-		ui.message("Bu komut yalnızca UYAP Doküman Editörü etkinken kullanılabilir.")
