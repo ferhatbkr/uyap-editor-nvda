@@ -24,7 +24,7 @@ import ui
 import winUser
 from NVDAObjects import NVDAObject
 from NVDAObjects.JAB import JABTextInfo
-from scriptHandler import getLastScriptRepeatCount, script
+from scriptHandler import script
 
 _SCRIPT_CATEGORY = "UYAP Doküman Editörü"
 
@@ -2557,17 +2557,6 @@ class UyapDocumentEditor(NVDAObject):
 			ui.message(summary_speech)
 
 	@script(
-		gesture="kb:NVDA+alt+h",
-		description=(
-			"Seçili künye metnindeki başlık, iki nokta ve alt satır hizalamalarını "
-			"kontrol eder (iki kez basıldığında ayrıntılı rapor açar)"
-		),
-		category=_SCRIPT_CATEGORY,
-	)
-	def script_checkColonAlignment(self, gesture):
-		self._checkKunyeAlignment(show_details=getLastScriptRepeatCount() >= 1)
-
-	@script(
 		gestures=["kb:applications", "kb:shift+f10"],
 		description="İmleç konumunda sağ tık bağlam menüsünü açar",
 		category=_SCRIPT_CATEGORY,
@@ -3265,14 +3254,6 @@ class AppModule(appModuleHandler.AppModule):
 					f"UYAP kapanış classicMenu koruma hatası: {e!r}"
 				)
 		super().terminate()
-
-	@script(
-		gesture="kb:NVDA+alt+k",
-		description="Klasik menü ile Ribbon görünümü arasında geçiş yapar",
-		category=_SCRIPT_CATEGORY,
-	)
-	def script_toggleClassicView(self, gesture):
-		self.toggleClassicView()
 
 	def event_gainFocus(self, obj, nextHandler):
 		try:
