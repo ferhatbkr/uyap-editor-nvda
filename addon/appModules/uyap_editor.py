@@ -1717,15 +1717,6 @@ class UyapDocumentEditor(NVDAObject):
 		except Exception:
 			pass
 
-		landed_page = _page_at(target_offset) or target_page
-		try:
-			report_page = bool(config.conf["documentFormatting"].get("reportPage", False))
-		except Exception:
-			report_page = False
-
-		if not report_page or landed_page == cur_page:
-			ui.message(f"Sayfa {landed_page}")
-
 		try:
 			speak_ti = target_ti.copy()
 			speak_ti.expand(textInfos.UNIT_LINE)
