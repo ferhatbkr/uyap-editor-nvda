@@ -15,8 +15,10 @@
 - **Bağlam menüsü alt menü takılma düzeltmesi ve kitaplık klavye erişimi (`Madde işaretleri` / `Numaralandırma`):** Bağlam menüsünde bu öğelerin otomatik açtığı isimsiz `SunAwtDialog` (*Madde İşareti Kitaplığı* / *Numaralandırma Kitaplığı*) penceresindeki odak kilitlenmesinin giderilmesi; yukarı/aşağı ile menüde devam edebilme, `Sağ ok` / `Enter` / `Tab` ile kitaplık galerisine girip stilleri gezme/uygulama ve `Escape` ile menüyü temizce kapatma.
 - **Ribbon görünümü incelemesi, `NVDA+Alt+K` klasik görünüm geçişi ve açılış uyarısı:** Ribbon şeridinin (`top=29..180`) JAB ağaç yürüyüşünde yer almadığı doğrulandı. `NVDA+Alt+K` ve açılış uyarısı (`promptClassicViewOnRibbon`), taşınabilir olarak `~/.uki/acilisDegerleri.xml` dosyasındaki `classicMenu` ayarını güncelleyip (`terminate` sırasında UYAP'ın üstüne yazmasına karşı koruyarak) yeniden başlatma bilgisi verir.
 - **Kurulabilir `.nvda-addon` paketleme (`v1.0.0`):** `addon/manifest.ini`, `addon/doc/tr/readme.html`, `addon/doc/en/readme.html`, `README.md` ve sıfır bağımlılıklı `build_addon.py` paketleyici eklendi (`dist/uyapEditor-1.0.0.nvda-addon`).
+- **Word uyumlu sayfa dolaşımı (`Ctrl+PageUp` / `Ctrl+PageDown`):** Önceki/sonraki sayfanın başına ikili arama ile atlama, sayfa numarası ile ilk satırı seslendirme ve uzun belgelerde negatif kaydırma Y koordinatı düzeltmesi eklendi.
 
 ## Test Edilecekler
+- Çok sayfalı bir UYAP belgesinde `Ctrl+PageDown` / `Ctrl+PageUp` ile önceki/sonraki sayfanın başına geçme ve sayfa + ilk satır seslendirmesinin doğrulanması.
 - `dist/uyapEditor-1.0.0.nvda-addon` paketinin NVDA'da kurulması ve çalıştırılması (çift yükleme olmaması için öncesinde `scratchpad` kopyalarının kaldırılması/devre dışı bırakılması önerilir).
 
 ## İleride Yapılacaklar

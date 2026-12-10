@@ -92,6 +92,7 @@ _JAB_ALIGN_TO_TR = {
 }
 
 _PAGE_GAP_RATIO = 24.0 / 1350.0
+_MIN_VALID_Y = -1000000
 _PAGE_COUNT_RE = re.compile(r"Sayfa\s*:\s*(\d+)\s*/\s*(\d+)", re.IGNORECASE)
 
 
@@ -208,7 +209,7 @@ def _compute_page_cm(
 
 def _compute_page_number(y, doc_top, doc_height, total_pages=1):
 	"""Ekran Y koordinatına göre 1 tabanlı sayfa numarasını hesaplar."""
-	if doc_height <= 0 or y <= -10000 or doc_top <= -10000:
+	if doc_height <= 0 or y <= _MIN_VALID_Y or doc_top <= _MIN_VALID_Y:
 		return None
 	pages = max(1, int(total_pages))
 	page_slot_h = doc_height / pages
@@ -216,6 +217,47 @@ def _compute_page_number(y, doc_top, doc_height, total_pages=1):
 		return None
 	page_idx = max(0, min(pages - 1, int((y - doc_top) // page_slot_h)))
 	return page_idx + 1
+
+
+def _find_page_start_offset(
+	get_page_at_offset,
+	story_len,
+	target_page,
+	search_lo=0,
+	search_hi=None,
+):
+	"""İkili arama ile target_page (1 tabanlı) sayfasının ilk karakter ofsetini bulur."""
+	if target_page <= 1:
+		return 0
+	if story_len <= 0:
+		return None
+	lo = max(0, min(int(search_lo), story_len))
+	hi = story_len if search_hi is None else max(lo, min(int(search_hi), story_len))
+	best = None
+	for _ in range(64):
+		if lo > hi:
+			break
+		mid = (lo + hi) // 2
+		p = get_page_at_offset(mid)
+		if p is None:
+			found_p = None
+			for delta in (1, -1, 2, -2):
+				cand = mid + delta
+				if lo <= cand <= hi:
+					cp = get_page_at_offset(cand)
+					if cp is not None:
+						mid = cand
+						found_p = cp
+						break
+			if found_p is None:
+				break
+			p = found_p
+		if p >= target_page:
+			best = mid
+			hi = mid - 1
+		else:
+			lo = mid + 1
+	return best
 
 
 def _find_paragraph_offsets(get_range_fn, story_len, offset, chunk_size=2048):
@@ -1144,7 +1186,7 @@ class UyapDocumentEditor(NVDAObject):
 
 		try:
 			pt = ti.pointAtStart
-			if pt is not None and pt.x > -10000 and pt.y > -10000:
+			if pt is not None and pt.x > -10000 and pt.y > _MIN_VALID_Y:
 				height = 14
 				try:
 					rects = ti.boundingRects
@@ -1182,7 +1224,7 @@ class UyapDocumentEditor(NVDAObject):
 					if (
 						r is not None
 						and r.left > -10000
-						and r.top > -10000
+						and r.top > _MIN_VALID_Y
 						and (r.width > 0 or r.height > 0)
 					):
 						valid_rect = r
@@ -1243,7 +1285,7 @@ class UyapDocumentEditor(NVDAObject):
 		if (
 			doc_loc is None
 			or doc_loc.left <= -10000
-			or doc_loc.top <= -10000
+			or doc_loc.top <= _MIN_VALID_Y
 			or doc_loc.height <= 0
 		):
 			return None
@@ -1555,6 +1597,151 @@ class UyapDocumentEditor(NVDAObject):
 		except Exception:
 			pass
 
+	def _moveToPage(self, direction):
+		"""Word benzeri Ctrl+PageUp/PageDown ile önceki veya sonraki sayfanın başına gider."""
+		self._selectionAnchor = None
+		try:
+			ti = self.makeTextInfo(textInfos.POSITION_CARET)
+			cur_offset = ti.bookmark.startOffset
+			story_len = ti._getStoryLength()
+		except Exception as e:
+			logHandler.log.warning(f"UYAP sayfa gezinmesinde imleç konumu alınamadı: {e!r}")
+			return
+
+		doc_loc = getattr(self, "location", None)
+		if (
+			doc_loc is None
+			or doc_loc.height <= 0
+			or doc_loc.left <= -10000
+			or doc_loc.top <= _MIN_VALID_Y
+		):
+			logHandler.log.warning("UYAP sayfa gezinmesi için belge konumu geçersiz.")
+			return
+
+		self._pageMetricsCache = None
+		total_pages, _, _ = self._getPageMetrics(doc_loc.height)
+		total_pages = max(1, int(total_pages))
+
+		cur_page = self._getPageNumberForTextInfo(ti)
+		if cur_page is None:
+			am = getattr(self, "appModule", None)
+			if am is not None and hasattr(am, "getCurrentPageNumber"):
+				cur_page = am.getCurrentPageNumber()
+		if cur_page is None:
+			cur_page = 1
+		cur_page = max(1, min(total_pages, int(cur_page)))
+
+		def _page_at(off):
+			try:
+				off_ti = self.makeTextInfo(textInfos.offsets.Offsets(off, off))
+			except Exception:
+				return None
+			pt = self._getPointForTextInfo(off_ti)
+			if pt is None:
+				return None
+			return _compute_page_number(pt[1], doc_loc.top, doc_loc.height, total_pages)
+
+		target_offset = None
+		if direction > 0:
+			if cur_page >= total_pages:
+				ui.message(f"Son sayfa, sayfa {cur_page} / {total_pages}")
+				return
+			target_page = cur_page + 1
+			target_offset = _find_page_start_offset(
+				_page_at,
+				story_len,
+				target_page,
+				search_lo=cur_offset,
+				search_hi=story_len,
+			)
+			if target_offset is None and target_page == total_pages:
+				target_offset = story_len
+		else:
+			if cur_page <= 1:
+				if cur_offset <= 0:
+					ui.message(f"İlk sayfa, sayfa 1 / {total_pages}")
+					return
+				target_page = 1
+				target_offset = 0
+			else:
+				target_page = cur_page - 1
+				if target_page == 1:
+					target_offset = 0
+				else:
+					target_offset = _find_page_start_offset(
+						_page_at,
+						story_len,
+						target_page,
+						search_lo=0,
+						search_hi=cur_offset,
+					)
+
+		if target_offset is None:
+			logHandler.log.warning(
+				f"UYAP sayfa gezinmesinde hedef sayfa başlangıcı bulunamadı: {target_page}"
+			)
+			return
+
+		try:
+			target_ti = self.makeTextInfo(
+				textInfos.offsets.Offsets(target_offset, target_offset)
+			)
+		except Exception as e:
+			logHandler.log.warning(f"UYAP hedef sayfa TextInfo oluşturulamadı: {e!r}")
+			return
+
+		if target_offset != cur_offset:
+			moved = False
+			try:
+				target_ti.updateCaret()
+				moved = True
+			except NotImplementedError:
+				pass
+			except Exception as e:
+				logHandler.log.debug(f"UYAP sayfa updateCaret hatası: {e!r}")
+
+			if not moved:
+				jc = getattr(self, "jabContext", None)
+				if jc is not None and hasattr(jc, "selectTextRange"):
+					try:
+						jc.selectTextRange(target_offset, target_offset)
+						moved = True
+					except Exception as e:
+						logHandler.log.warning(f"UYAP sayfa selectTextRange hatası: {e!r}")
+
+			if not moved:
+				logHandler.log.warning("UYAP sayfa gezinmesinde imleç taşınamadı.")
+
+		try:
+			review.handleCaretMove(target_ti)
+		except Exception:
+			pass
+
+		landed_page = _page_at(target_offset) or target_page
+		try:
+			report_page = bool(config.conf["documentFormatting"].get("reportPage", False))
+		except Exception:
+			report_page = False
+
+		if not report_page or landed_page == cur_page:
+			ui.message(f"Sayfa {landed_page}")
+
+		try:
+			speak_ti = target_ti.copy()
+			speak_ti.expand(textInfos.UNIT_LINE)
+			speech.speakTextInfo(
+				speak_ti,
+				unit=textInfos.UNIT_LINE,
+				reason=controlTypes.OutputReason.CARET,
+			)
+		except Exception as e:
+			logHandler.log.warning(f"UYAP hedef sayfa ilk satırı seslendirilemedi: {e!r}")
+
+		try:
+			braille.handler.handleCaretMove(self)
+		except Exception:
+			pass
+
 	def _selectByParagraph(self, direction):
 		"""Word benzeri paragraf paragraf metin seçimi yapar ve değişikliği seslendirir."""
 		try:
@@ -1698,6 +1885,22 @@ class UyapDocumentEditor(NVDAObject):
 			self._moveToParagraph(-1)
 		else:
 			gesture.send()
+
+	@script(
+		gesture="kb:control+pageDown",
+		description="Sonraki sayfanın başına gider ve ilk satırı okur",
+		category=_SCRIPT_CATEGORY,
+	)
+	def script_nextPage(self, gesture):
+		self._moveToPage(1)
+
+	@script(
+		gesture="kb:control+pageUp",
+		description="Önceki sayfanın başına gider ve ilk satırı okur",
+		category=_SCRIPT_CATEGORY,
+	)
+	def script_previousPage(self, gesture):
+		self._moveToPage(-1)
 
 	@script(
 		gesture="kb:control+k",
