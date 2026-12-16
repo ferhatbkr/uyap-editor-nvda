@@ -965,6 +965,252 @@ def _analyze_kunye_alignment(rows, tolerance_cm=_KUNYE_ALIGN_TOLERANCE_CM):
 	return (summary_speech, "\n".join(report_lines))
 
 
+def _find_visual_line_bounds(get_y_at_offset, offset, p_start, p_end):
+	"""Paragraf [p_start, p_end) içinde offset konumunun bulunduğu görsel satır sınırlarını döndürür."""
+	if p_end <= p_start:
+		return (p_start, p_end)
+	if p_end - p_start <= 2:
+		return (p_start, p_end)
+
+	last_char = p_end - 2 if p_end - p_start >= 2 else p_end - 1
+	if last_char < p_start:
+		return (p_start, p_end)
+
+	cur_probe = max(p_start, min(int(offset), last_char))
+	cur_y = get_y_at_offset(cur_probe)
+	if cur_y is None:
+		return (p_start, p_end)
+
+	y_start = get_y_at_offset(p_start)
+	y_last = get_y_at_offset(last_char)
+	if (
+		y_start is not None
+		and y_last is not None
+		and abs(y_start - cur_y) <= 4
+		and abs(y_last - cur_y) <= 4
+	):
+		return (p_start, p_end)
+
+	vl_start = cur_probe
+	lo, hi = p_start, cur_probe
+	for _ in range(32):
+		if lo > hi:
+			break
+		mid = (lo + hi) // 2
+		ym = get_y_at_offset(mid)
+		if ym is not None and abs(ym - cur_y) <= 4:
+			vl_start = mid
+			hi = mid - 1
+		else:
+			lo = mid + 1
+
+	vl_last = cur_probe
+	lo, hi = cur_probe, last_char
+	for _ in range(32):
+		if lo > hi:
+			break
+		mid = (lo + hi) // 2
+		ym = get_y_at_offset(mid)
+		if ym is not None and abs(ym - cur_y) <= 4:
+			vl_last = mid
+			lo = mid + 1
+		else:
+			hi = mid - 1
+
+	vl_end = p_end if vl_last >= last_char else (vl_last + 1)
+	if vl_end <= vl_start:
+		vl_end = min(p_end, vl_start + 1)
+	return (vl_start, vl_end)
+
+
+def _parse_table_at_paragraph(para_items, anchor_idx):
+	"""Koordinatlı paragraf listesinden anchor_idx'i içeren çok sütunlu tabloyu ve hücre konumunu çözer."""
+	n = len(para_items)
+	if n < 2 or anchor_idx < 0 or anchor_idx >= n:
+		return None
+
+	rows = []
+	last_claimed = -1
+	j = 1
+	while j < n:
+		if j <= last_claimed + 1:
+			j += 1
+			continue
+		prev_p = para_items[j - 1]
+		cur_p = para_items[j]
+		if (
+			prev_p.get("x") is None
+			or prev_p.get("y") is None
+			or cur_p.get("x") is None
+			or cur_p.get("y") is None
+		):
+			j += 1
+			continue
+
+		prev_end_y = prev_p.get("end_y")
+		if prev_end_y is None:
+			prev_end_y = prev_p["y"]
+		if not (cur_p["x"] > prev_p["x"] + 20 and cur_p["y"] <= max(prev_end_y, prev_p["y"]) + 4):
+			j += 1
+			continue
+
+		row_top_y = cur_p["y"]
+		c0_start = j - 1
+		k = j - 2
+		while k > last_claimed:
+			pk = para_items[k]
+			if (
+				pk.get("x") is not None
+				and pk.get("y") is not None
+				and pk["y"] >= row_top_y - 8
+				and pk["x"] <= cur_p["x"] - 20
+			):
+				c0_start = k
+				k -= 1
+			else:
+				break
+
+		def _make_cell(p_list):
+			xs = [p["x"] for p in p_list if p.get("x") is not None]
+			return {
+				"start": p_list[0]["start"],
+				"end": p_list[-1]["end"],
+				"min_x": min(xs) if xs else 0,
+				"max_x": max(xs) if xs else 0,
+				"top_y": p_list[0]["y"],
+				"last_end_y": p_list[-1].get("end_y", p_list[-1]["y"]),
+				"last_h": p_list[-1].get("h") or 20,
+			}
+
+		c0_paras = para_items[c0_start:j]
+		cells = [_make_cell(c0_paras)]
+		row_max_y = max(
+			(p.get("end_y") if p.get("end_y") is not None else p["y"]) + (p.get("h") or 20)
+			for p in c0_paras
+		)
+
+		cur_cell_paras = [cur_p]
+		cur_cell_min_x = cur_p["x"]
+		cur_cell_max_x = cur_p["x"]
+		row_max_y = max(
+			row_max_y,
+			(cur_p.get("end_y") if cur_p.get("end_y") is not None else cur_p["y"])
+			+ (cur_p.get("h") or 20),
+		)
+
+		cur = j + 1
+		while cur < n:
+			nxt = para_items[cur]
+			nx = nxt.get("x")
+			ny = nxt.get("y")
+			if nx is None or ny is None:
+				break
+			last_in_cell = cur_cell_paras[-1]
+			last_cell_y = last_in_cell.get("end_y")
+			if last_cell_y is None:
+				last_cell_y = last_in_cell["y"]
+			last_cell_h = last_in_cell.get("h") or 20
+			col1_min_x = cells[1]["min_x"] if len(cells) >= 2 else cur_cell_min_x
+
+			# Case 1: next sibling cell to the right within the same row
+			if nx > cur_cell_max_x + 20 and ny <= row_max_y + 2 and ny >= row_top_y - 8:
+				cells.append(_make_cell(cur_cell_paras))
+				cur_cell_paras = [nxt]
+				cur_cell_min_x = nx
+				cur_cell_max_x = nx
+				row_max_y = max(
+					row_max_y,
+					(nxt.get("end_y") if nxt.get("end_y") is not None else ny) + (nxt.get("h") or 20),
+				)
+				cur += 1
+				continue
+
+			# Case 2: wrap back left to start next row (or prose below table)
+			if nx < col1_min_x - 10 and ny >= row_top_y + 8:
+				break
+
+			# Case 3: additional paragraph inside current cell
+			if (
+				ny >= last_in_cell["y"] + 4
+				and ny <= last_cell_y + last_cell_h + 8
+				and cur_cell_min_x - 40 <= nx <= cur_cell_max_x + 40
+			):
+				cur_cell_paras.append(nxt)
+				cur_cell_min_x = min(cur_cell_min_x, nx)
+				cur_cell_max_x = max(cur_cell_max_x, nx)
+				row_max_y = max(
+					row_max_y,
+					(nxt.get("end_y") if nxt.get("end_y") is not None else ny) + (nxt.get("h") or 20),
+				)
+				cur += 1
+				continue
+
+			break
+
+		cells.append(_make_cell(cur_cell_paras))
+		if len(cells) >= 2:
+			rows.append(
+				{
+					"start_idx": c0_start,
+					"end_idx": cur - 1,
+					"start": para_items[c0_start]["start"],
+					"end": para_items[cur - 1]["end"],
+					"cells": cells,
+				}
+			)
+			last_claimed = cur - 1
+			j = cur
+		else:
+			j += 1
+
+	found_idx = None
+	for r_pos, row in enumerate(rows):
+		if row["start_idx"] <= anchor_idx <= row["end_idx"]:
+			found_idx = r_pos
+			break
+	if found_idx is None:
+		return None
+
+	first_r = found_idx
+	while first_r > 0 and rows[first_r - 1]["end_idx"] + 1 == rows[first_r]["start_idx"]:
+		first_r -= 1
+	last_r = found_idx
+	while last_r + 1 < len(rows) and rows[last_r]["end_idx"] + 1 == rows[last_r + 1]["start_idx"]:
+		last_r += 1
+
+	tbl_rows = rows[first_r : last_r + 1]
+	table_start = tbl_rows[0]["start"]
+	table_end = tbl_rows[-1]["end"]
+	anchor_off = para_items[anchor_idx]["start"]
+	rel_row_idx = found_idx - first_r
+	rel_col_idx = 0
+	for ci, cell in enumerate(tbl_rows[rel_row_idx]["cells"]):
+		if cell["start"] <= anchor_off < cell["end"] or (
+			anchor_off == cell["start"] == cell["end"]
+		):
+			rel_col_idx = ci
+			break
+
+	clean_rows = []
+	for ri, row in enumerate(tbl_rows):
+		clean_rows.append(
+			[
+				{"row": ri, "col": ci, "start": c["start"], "end": c["end"]}
+				for ci, c in enumerate(row["cells"])
+			]
+		)
+
+	table_dict = {
+		"table_id": f"uyap_tbl_{table_start}",
+		"start": table_start,
+		"end": table_end,
+		"row_count": len(clean_rows),
+		"col_count": max(len(r) for r in clean_rows),
+		"rows": clean_rows,
+	}
+	return (table_dict, rel_row_idx, rel_col_idx)
+
+
 def _collect_static_texts(obj, max_depth=4):
 	"""Bir kapsayıcı nesne altındaki STATICTEXT adlarını toplar."""
 	texts = []
@@ -1324,6 +1570,28 @@ class UyapJABTextInfo(JABTextInfo):
 			offset,
 		)
 
+	def _getLineOffsets(self, offset):
+		start, end = super()._getLineOffsets(offset)
+		if end <= start:
+			return (start, end)
+		try:
+			story_len = self._getStoryLength()
+			p_start, p_end = _find_paragraph_offsets(self._getTextRange, story_len, offset)
+		except Exception:
+			return (start, end)
+		if start >= p_start and end <= p_end:
+			return (start, end)
+		try:
+			return self.obj._getVisualLineOffsetsInParagraph(
+				offset,
+				p_start,
+				p_end,
+				self._getTextRange,
+				story_len,
+			)
+		except Exception:
+			return (p_start, p_end)
+
 	def getTextWithFields(self, formatConfig=None):
 		fields = super().getTextWithFields(formatConfig)
 		try:
@@ -1331,77 +1599,115 @@ class UyapJABTextInfo(JABTextInfo):
 				report_page = formatConfig.get("reportPage", False)
 				report_align = formatConfig.get("reportAlignment", False)
 				report_indent = formatConfig.get("reportParagraphIndentation", False)
+				report_tables = formatConfig.get("reportTables", False)
 			else:
 				doc_fmt = config.conf["documentFormatting"]
 				report_page = doc_fmt.get("reportPage", False)
 				report_align = doc_fmt.get("reportAlignment", False)
 				report_indent = doc_fmt.get("reportParagraphIndentation", False)
+				report_tables = doc_fmt.get("reportTables", True)
 		except Exception:
 			report_page = False
 			report_align = False
 			report_indent = False
+			report_tables = False
 
-		if not report_page and not report_align and not report_indent:
-			return fields
-
-		extra = {}
-		if report_page:
-			try:
-				page_num = self.obj._getPageNumberForTextInfo(self)
-				if page_num is not None:
-					extra["page-number"] = str(page_num)
-			except Exception:
-				pass
-
-		attrs = None
-		if report_align or report_indent:
-			try:
-				attrs = self.obj._getTextAttributesAtOffset(self.bookmark.startOffset)
-			except Exception:
-				attrs = None
-
-		if report_align and _JAB_ALIGN_TO_NVDA:
-			align_code = getattr(attrs, "alignment", None) if attrs is not None else None
-			if align_code not in _JAB_ALIGN_TO_NVDA:
+		if report_page or report_align or report_indent:
+			extra = {}
+			if report_page:
 				try:
-					align_code = self.obj._getAlignmentAtOffset(self.bookmark.startOffset)
+					page_num = self.obj._getPageNumberForTextInfo(self)
+					if page_num is not None:
+						extra["page-number"] = str(page_num)
 				except Exception:
-					align_code = None
-			if align_code in _JAB_ALIGN_TO_NVDA:
-				extra["text-align"] = _JAB_ALIGN_TO_NVDA[align_code]
+					pass
 
-		if report_indent and attrs is not None:
-			use_metric = _get_setting("useMetricMeasurements", True)
-			for jab_attr, field_key in (
-				("firstLineIndent", "first-line-indent"),
-				("leftIndent", "left-indent"),
-				("rightIndent", "right-indent"),
-			):
-				val = getattr(attrs, jab_attr, None)
-				if isinstance(val, (int, float)) and val > 0:
-					if use_metric:
-						extra[field_key] = f"{_format_cm_tr(_pt_to_cm(val))} cm"
-					else:
-						extra[field_key] = f"{_format_cm_tr(val)} punto"
+			attrs = None
+			if report_align or report_indent:
+				try:
+					attrs = self.obj._getTextAttributesAtOffset(self.bookmark.startOffset)
+				except Exception:
+					attrs = None
 
-		if not extra:
-			return fields
+			if report_align and _JAB_ALIGN_TO_NVDA:
+				align_code = getattr(attrs, "alignment", None) if attrs is not None else None
+				if align_code not in _JAB_ALIGN_TO_NVDA:
+					try:
+						align_code = self.obj._getAlignmentAtOffset(self.bookmark.startOffset)
+					except Exception:
+						align_code = None
+				if align_code in _JAB_ALIGN_TO_NVDA:
+					extra["text-align"] = _JAB_ALIGN_TO_NVDA[align_code]
 
-		has_format_change = False
-		for item in fields:
-			if (
-				isinstance(item, textInfos.FieldCommand)
-				and item.command == "formatChange"
-				and isinstance(item.field, dict)
-			):
-				item.field.update(extra)
-				has_format_change = True
+			if report_indent and attrs is not None:
+				use_metric = _get_setting("useMetricMeasurements", True)
+				for jab_attr, field_key in (
+					("firstLineIndent", "first-line-indent"),
+					("leftIndent", "left-indent"),
+					("rightIndent", "right-indent"),
+				):
+					val = getattr(attrs, jab_attr, None)
+					if isinstance(val, (int, float)) and val > 0:
+						if use_metric:
+							extra[field_key] = f"{_format_cm_tr(_pt_to_cm(val))} cm"
+						else:
+							extra[field_key] = f"{_format_cm_tr(val)} punto"
 
-		if not has_format_change:
-			fields.insert(
-				0,
-				textInfos.FieldCommand("formatChange", textInfos.FormatField(extra)),
-			)
+			if extra:
+				has_format_change = False
+				for item in fields:
+					if (
+						isinstance(item, textInfos.FieldCommand)
+						and item.command == "formatChange"
+						and isinstance(item.field, dict)
+					):
+						item.field.update(extra)
+						has_format_change = True
+
+				if not has_format_change:
+					fields.insert(
+						0,
+						textInfos.FieldCommand("formatChange", textInfos.FormatField(extra)),
+					)
+
+		if report_tables and hasattr(self.obj, "_getTableContextAtOffset"):
+			try:
+				s_off = self.bookmark.startOffset
+				e_off = self.bookmark.endOffset
+				check_end = max(s_off, e_off - 1)
+				tbl_ctx = self.obj._getTableContextAtOffset(s_off)
+				if tbl_ctx is not None:
+					tbl, ri, ci = tbl_ctx
+					cell = tbl["rows"][ri][ci]
+					if cell["start"] <= check_end < cell["end"] or (
+						s_off == e_off and s_off == cell["start"]
+					):
+						tbl_field = textInfos.ControlField(
+							{
+								"role": controlTypes.Role.TABLE,
+								"table-id": tbl["table_id"],
+								"table-rowcount": tbl["row_count"],
+								"table-columncount": tbl["col_count"],
+							}
+						)
+						cell_field = textInfos.ControlField(
+							{
+								"role": controlTypes.Role.TABLECELL,
+								"table-id": tbl["table_id"],
+								"table-rownumber": ri + 1,
+								"table-columnnumber": ci + 1,
+							}
+						)
+						fields = [
+							textInfos.FieldCommand("controlStart", tbl_field),
+							textInfos.FieldCommand("controlStart", cell_field),
+							*fields,
+							textInfos.FieldCommand("controlEnd", None),
+							textInfos.FieldCommand("controlEnd", None),
+						]
+			except Exception as e:
+				logHandler.log.debug(f"UYAP tablo alanı ekleme hatası: {e!r}")
+
 		return fields
 
 	def _get_locationText(self):
@@ -1490,6 +1796,295 @@ class UyapDocumentEditor(NVDAObject):
 			pass
 
 		return None
+
+	def _getCharRectFast(self, offset):
+		"""Verilen karakter ofseti için ekrandaki (x, y, w, h) kutusunu döndürür."""
+		jc = getattr(self, "jabContext", None)
+		if jc is not None and hasattr(jc, "getAccessibleTextRect"):
+			try:
+				r = jc.getAccessibleTextRect(offset)
+				if (
+					r is not None
+					and r.x > -10000
+					and r.y > _MIN_VALID_Y
+					and (r.width > 0 or r.height > 0)
+				):
+					return (r.x, r.y, r.width, r.height)
+			except Exception:
+				pass
+		try:
+			ti = self.makeTextInfo(textInfos.offsets.Offsets(offset, offset))
+		except Exception:
+			return None
+		pt = self._getPointForTextInfo(ti)
+		if pt is not None:
+			return (pt[0], pt[1], 1, pt[2])
+		return None
+
+	def _getVisualLineOffsetsInParagraph(
+		self,
+		offset,
+		p_start,
+		p_end,
+		get_range_fn=None,
+		story_len=None,
+	):
+		"""Paragraf içindeki görsel satır sınırlarını karakter Y koordinatlarıyla hesaplar."""
+		def _get_y(off):
+			rect = self._getCharRectFast(off)
+			return rect[1] if rect is not None else None
+
+		return _find_visual_line_bounds(_get_y, offset, p_start, p_end)
+
+	def _getTableContextAtOffset(self, offset):
+		"""Verilen karakter ofseti tablo içindeyse (tablo_bilgisi, satır_indisi, sütun_indisi) döndürür."""
+		try:
+			ti_caret = self.makeTextInfo(textInfos.offsets.Offsets(offset, offset))
+			story_len = ti_caret._getStoryLength()
+		except Exception:
+			return None
+		if story_len <= 0:
+			return None
+
+		offset = max(0, min(int(offset), max(0, story_len - 1)))
+		doc_loc = getattr(self, "location", None)
+		doc_height = doc_loc.height if doc_loc is not None else 0
+		now = time.monotonic()
+
+		tbl_cache = getattr(self, "_tableCache", None)
+		if (
+			tbl_cache is not None
+			and tbl_cache[0] == story_len
+			and tbl_cache[1] == doc_height
+			and (now - tbl_cache[2]) < 2.0
+		):
+			tbl = tbl_cache[3]
+			if tbl is not None and tbl["start"] <= offset < tbl["end"]:
+				for ri, row in enumerate(tbl["rows"]):
+					for ci, cell in enumerate(row):
+						if cell["start"] <= offset < cell["end"]:
+							return (tbl, ri, ci)
+
+		try:
+			p_start, p_end = _find_paragraph_offsets(
+				ti_caret._getTextRange,
+				story_len,
+				offset,
+			)
+		except Exception:
+			return None
+
+		non_tbl = getattr(self, "_nonTableCache", None)
+		if (
+			non_tbl is not None
+			and non_tbl[0] == story_len
+			and non_tbl[1] == doc_height
+			and non_tbl[2] == p_start
+			and non_tbl[3] == p_end
+			and (now - non_tbl[4]) < 2.0
+		):
+			return None
+
+		# Fast O(1) table-likelihood precheck before scanning neighbors
+		jc = getattr(self, "jabContext", None)
+		likely_table = False
+		if jc is not None and hasattr(jc, "getAccessibleTextLineBounds"):
+			try:
+				lb_s, lb_e = jc.getAccessibleTextLineBounds(p_start)
+				if lb_e >= lb_s and (lb_s < p_start or (lb_e + 1) > p_end):
+					likely_table = True
+			except Exception:
+				pass
+			if not likely_table and p_start > 0:
+				try:
+					prev_lb_s, prev_lb_e = jc.getAccessibleTextLineBounds(p_start - 1)
+					if prev_lb_e >= prev_lb_s and prev_lb_e >= p_start:
+						likely_table = True
+				except Exception:
+					pass
+
+		if not likely_table and p_end < story_len:
+			r_cur = self._getCharRectFast(p_start)
+			r_nxt = self._getCharRectFast(p_end)
+			if r_cur is not None and r_nxt is not None and r_nxt[0] > r_cur[0] + 20 and r_nxt[1] <= r_cur[1] + 6:
+				likely_table = True
+
+		if not likely_table:
+			self._nonTableCache = (story_len, doc_height, p_start, p_end, now)
+			return None
+
+		win_start = max(0, p_start - 6000)
+		win_end = min(story_len, p_end + 6000)
+		if win_start > 0:
+			win_start, _ = _find_paragraph_offsets(ti_caret._getTextRange, story_len, win_start)
+		if win_end < story_len:
+			_, win_end = _find_paragraph_offsets(ti_caret._getTextRange, story_len, win_end)
+
+		try:
+			win_text = ti_caret._getTextRange(win_start, win_end) or ""
+		except Exception:
+			return None
+
+		raw_paras = []
+		pos = 0
+		n_win = len(win_text)
+		while pos < n_win:
+			nl = win_text.find("\n", pos)
+			if nl == -1:
+				end_pos = n_win
+			else:
+				end_pos = nl + 1
+			abs_s = win_start + pos
+			abs_e = win_start + end_pos
+			if abs_e > abs_s:
+				raw_paras.append((abs_s, abs_e))
+			pos = end_pos
+
+		if len(raw_paras) < 2:
+			self._nonTableCache = (story_len, doc_height, p_start, p_end, now)
+			return None
+
+		anchor_raw_idx = None
+		for idx, (ps, pe) in enumerate(raw_paras):
+			if ps <= offset < pe:
+				anchor_raw_idx = idx
+				break
+		if anchor_raw_idx is None:
+			return None
+
+		lo_raw = max(0, anchor_raw_idx - 100)
+		hi_raw = min(len(raw_paras), anchor_raw_idx + 100)
+
+		para_items = []
+		rel_anchor = anchor_raw_idx - lo_raw
+		for ps, pe in raw_paras[lo_raw:hi_raw]:
+			r_start = self._getCharRectFast(ps)
+			last_probe = pe - 2 if (pe - ps >= 2) else ps
+			r_end = r_start if last_probe <= ps else self._getCharRectFast(last_probe)
+			para_items.append(
+				{
+					"start": ps,
+					"end": pe,
+					"x": r_start[0] if r_start is not None else None,
+					"y": r_start[1] if r_start is not None else None,
+					"end_y": r_end[1] if r_end is not None else (r_start[1] if r_start is not None else None),
+					"h": r_start[3] if r_start is not None else 20,
+				}
+			)
+
+		res = _parse_table_at_paragraph(para_items, rel_anchor)
+		if res is None:
+			self._nonTableCache = (story_len, doc_height, p_start, p_end, now)
+			return None
+
+		tbl, ri, ci = res
+		self._tableCache = (story_len, doc_height, now, tbl)
+		self._nonTableCache = None
+		return (tbl, ri, ci)
+
+	def _moveTableCell(self, row_delta, col_delta):
+		"""Tablo hücreleri arasında Ctrl+Alt+Ok yön tuşlarıyla gezinir."""
+		self._selectionAnchor = None
+		try:
+			ti = self.makeTextInfo(textInfos.POSITION_CARET)
+			cur_offset = ti.bookmark.startOffset
+		except Exception as e:
+			logHandler.log.warning(f"UYAP tablo imleç konumu alınamadı: {e!r}")
+			return
+
+		ctx = self._getTableContextAtOffset(cur_offset)
+		if ctx is None:
+			ui.message("Tabloda değil")
+			return
+
+		tbl, ri, ci = ctx
+		target_r = ri + row_delta
+		target_c = ci + col_delta
+		if target_r < 0 or target_r >= tbl["row_count"]:
+			ui.message("Tablo kenarı")
+			return
+		target_row = tbl["rows"][target_r]
+		if target_c < 0 or target_c >= len(target_row):
+			ui.message("Tablo kenarı")
+			return
+
+		cell = target_row[target_c]
+		target_off = cell["start"]
+		try:
+			target_ti = self.makeTextInfo(textInfos.offsets.Offsets(target_off, target_off))
+		except Exception as e:
+			logHandler.log.warning(f"UYAP hedef hücre TextInfo oluşturulamadı: {e!r}")
+			return
+
+		if target_off != cur_offset:
+			moved = False
+			try:
+				target_ti.updateCaret()
+				moved = True
+			except NotImplementedError:
+				pass
+			except Exception as e:
+				logHandler.log.debug(f"UYAP tablo updateCaret hatası: {e!r}")
+
+			if not moved:
+				jc = getattr(self, "jabContext", None)
+				if jc is not None and hasattr(jc, "selectTextRange"):
+					try:
+						jc.selectTextRange(target_off, target_off)
+						moved = True
+					except Exception as e:
+						logHandler.log.warning(f"UYAP tablo selectTextRange hatası: {e!r}")
+
+			if not moved:
+				logHandler.log.warning("UYAP tablo gezinmesinde imleç taşınamadı.")
+
+		try:
+			review.handleCaretMove(target_ti)
+		except Exception:
+			pass
+
+		try:
+			speak_ti = self.makeTextInfo(
+				textInfos.offsets.Offsets(cell["start"], cell["end"])
+			)
+			speech.speakTextInfo(speak_ti, reason=controlTypes.OutputReason.CARET)
+		except Exception as e:
+			logHandler.log.warning(f"UYAP tablo hücresi seslendirilemedi: {e!r}")
+
+		try:
+			braille.handler.handleCaretMove(self)
+		except Exception:
+			pass
+
+	def _reportAfterTab(self, prev_cell_key=None):
+		"""Tab sonrası yeni hücreye geçildiyse hücreyi, aksi halde santimetre konumunu bildirir."""
+		try:
+			ti = self.makeTextInfo(textInfos.POSITION_CARET)
+			cur_off = ti.bookmark.startOffset
+		except Exception:
+			self._reportCaretPosition()
+			return
+
+		ctx = self._getTableContextAtOffset(cur_off)
+		if ctx is not None:
+			tbl, ri, ci = ctx
+			cell_key = (tbl["table_id"], ri, ci)
+			if cell_key != prev_cell_key:
+				cell = tbl["rows"][ri][ci]
+				try:
+					speak_ti = self.makeTextInfo(
+						textInfos.offsets.Offsets(cell["start"], cell["end"])
+					)
+					speech.speakTextInfo(speak_ti, reason=controlTypes.OutputReason.CARET)
+				except Exception:
+					pass
+				try:
+					braille.handler.handleCaretMove(self)
+				except Exception:
+					pass
+				return
+
+		self._reportCaretPosition()
 
 	def _getCaretPoint(self):
 		"""İmlecin ekrandaki (x, y, height) konumunu döndürür veya None döner."""
@@ -2083,10 +2678,19 @@ class UyapDocumentEditor(NVDAObject):
 
 	@script(
 		gestures=["kb:tab", "kb:shift+tab"],
-		description="Sekme ekler ve imlecin sol kenardan konumunu bildirir",
+		description="Sekme ekler veya tablo hücresi değiştirir ve yeni hücreyi/konumu bildirir",
 		category=_SCRIPT_CATEGORY,
 	)
 	def script_tab(self, gesture):
+		prev_cell_key = None
+		try:
+			ti = self.makeTextInfo(textInfos.POSITION_CARET)
+			ctx = self._getTableContextAtOffset(ti.bookmark.startOffset)
+			if ctx is not None:
+				prev_cell_key = (ctx[0]["table_id"], ctx[1], ctx[2])
+		except Exception:
+			prev_cell_key = None
+
 		gesture.send()
 		timer = getattr(self, "_tabTimer", None)
 		if timer is not None:
@@ -2097,7 +2701,39 @@ class UyapDocumentEditor(NVDAObject):
 					timer.stop()
 			except Exception:
 				pass
-		self._tabTimer = core.callLater(80, self._reportCaretPosition)
+		self._tabTimer = core.callLater(80, lambda: self._reportAfterTab(prev_cell_key))
+
+	@script(
+		gesture="kb:control+alt+rightArrow",
+		description="Tabloda bir sonraki sütuna gider",
+		category=_SCRIPT_CATEGORY,
+	)
+	def script_tableNextColumn(self, gesture):
+		self._moveTableCell(0, 1)
+
+	@script(
+		gesture="kb:control+alt+leftArrow",
+		description="Tabloda bir önceki sütuna gider",
+		category=_SCRIPT_CATEGORY,
+	)
+	def script_tablePreviousColumn(self, gesture):
+		self._moveTableCell(0, -1)
+
+	@script(
+		gesture="kb:control+alt+downArrow",
+		description="Tabloda bir sonraki satıra gider",
+		category=_SCRIPT_CATEGORY,
+	)
+	def script_tableNextRow(self, gesture):
+		self._moveTableCell(1, 0)
+
+	@script(
+		gesture="kb:control+alt+upArrow",
+		description="Tabloda bir önceki satıra gider",
+		category=_SCRIPT_CATEGORY,
+	)
+	def script_tablePreviousRow(self, gesture):
+		self._moveTableCell(-1, 0)
 
 	@script(
 		gesture="kb:control+downArrow",

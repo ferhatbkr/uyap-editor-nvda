@@ -17,9 +17,10 @@
 - **Kurulabilir `.nvda-addon` paketleme (`v1.1.0`):** `addon/manifest.ini`, `addon/doc/tr/readme.html`, `addon/doc/en/readme.html`, `README.md` ve sıfır bağımlılıklı `build_addon.py` paketleyici eklendi (`dist/uyapEditor-1.1.0.nvda-addon`).
 - **Word uyumlu sayfa dolaşımı (`Ctrl+PageUp` / `Ctrl+PageDown`):** Önceki/sonraki sayfanın başına ikili arama ile atlama, sayfa numarası ile ilk satırı seslendirme ve uzun belgelerde negatif kaydırma Y koordinatı düzeltmesi eklendi.
 - **Künye ayraç (`:`) ve asılı girinti hizalama kontrolü (`NVDA+Alt+H`):** Seçili dilekçe künyesinde başlık, ayraç (`:`), devam satırı ve asılı girinti (hanging) hizalarını 3 mm toleransla karşılaştırıp tek basışta özet okur, çift basışta ayrıntılı rapor penceresi açar.
+- **Tablo erişilebilirliği ve hücre gezinmesi:** Çok sütunlu tablolarda satır okumasının yalnızca aktif hücreye kırpılması (`_getLineOffsets`), NVDA `TABLE`/`TABLECELL` alan bildirimi (`satır/sütun`, `"tablo dışı"`), `Tab`/`Shift+Tab` hücre okuma ve `Ctrl+Alt+Oklar` ile hücreler arası gezinme.
 
 ## Test Edilecekler
-- Şu an bekleyen test maddesi yok.
+- Çok satırlı ve çok sütunlu bir UYAP tablosunda `Yukarı`/`Aşağı` oklarla yalnızca bulunulan hücrenin okunması, `Tab`/`Shift+Tab` ve `Ctrl+Alt+Oklar` ile hücreler arası geçişlerin doğrulanması.
 
 ## İleride Yapılacaklar
 - İsteğe bağlı: Tamamen boş sayfada `NVDA+Delete` iyileştirmesi.
