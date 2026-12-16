@@ -1083,6 +1083,7 @@ def _parse_table_at_paragraph(para_items, anchor_idx):
 			}
 
 		c0_paras = para_items[c0_start:j]
+		row_top_y = min(row_top_y, c0_paras[0]["y"])
 		cells = [_make_cell(c0_paras)]
 		row_max_y = max(
 			(p.get("end_y") if p.get("end_y") is not None else p["y"]) + (p.get("h") or 20)
@@ -1897,8 +1898,15 @@ class UyapDocumentEditor(NVDAObject):
 				pass
 			if not likely_table and p_start > 0:
 				try:
+					prev_ps, _ = _find_paragraph_offsets(
+						ti_caret._getTextRange,
+						story_len,
+						p_start - 1,
+					)
 					prev_lb_s, prev_lb_e = jc.getAccessibleTextLineBounds(p_start - 1)
-					if prev_lb_e >= prev_lb_s and prev_lb_e >= p_start:
+					if prev_lb_e >= prev_lb_s and (
+						prev_lb_s < prev_ps or (prev_lb_e + 1) > p_start
+					):
 						likely_table = True
 				except Exception:
 					pass
