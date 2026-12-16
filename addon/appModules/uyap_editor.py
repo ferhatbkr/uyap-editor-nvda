@@ -431,6 +431,155 @@ def _get_library_popup_header_jc(jc):
 	return _walk(jc, 0)
 
 
+_TABLE_SIZE_LABEL_RE = re.compile(r"^\d+\s*[x×]\s*\d+\s+tablo$", re.IGNORECASE)
+
+
+def _is_insert_table_dialog_jc(jc):
+	"""JABContext ağaç yapısının 'Tablo Ekle' boyut seçici penceresine ait olup olmadığını döndürür."""
+	if jc is None:
+		return False
+	state = {"has_grid": False, "has_size_label": False, "has_custom_label": False}
+	visits = [0]
+
+	def _walk(cur_jc, depth):
+		if cur_jc is None or depth > 5 or visits[0] >= 24:
+			return
+		visits[0] += 1
+		try:
+			info = cur_jc.getAccessibleContextInfo()
+		except Exception:
+			return
+		if info is None:
+			return
+		role_en = getattr(info, "role_en_US", None)
+		name = (getattr(info, "name", None) or "").strip()
+		cc = int(getattr(info, "childrenCount", 0) or 0)
+		if role_en == "label":
+			nm = name.replace("İ", "i").replace("I", "ı").lower()
+			if nm == "tablo ekle":
+				state["has_custom_label"] = True
+			elif _TABLE_SIZE_LABEL_RE.match(nm):
+				state["has_size_label"] = True
+			return
+		if role_en == "panel" and cc >= 16:
+			try:
+				first_child = cur_jc.getAccessibleChildFromContext(0)
+				c_info = first_child.getAccessibleContextInfo() if first_child is not None else None
+				if getattr(c_info, "role_en_US", None) == "panel":
+					state["has_grid"] = True
+					return
+			except Exception:
+				pass
+		for i in range(min(cc, 12)):
+			if visits[0] >= 24:
+				break
+			try:
+				child_jc = cur_jc.getAccessibleChildFromContext(i)
+			except Exception:
+				continue
+			_walk(child_jc, depth + 1)
+
+	_walk(jc, 0)
+	return bool(state["has_grid"] and (state["has_custom_label"] or state["has_size_label"]))
+
+
+def _build_table_picker_grid(tile_rects, row_tolerance=8):
+	"""Dikdörtgen koordinatlarından satır-öncelikli 2B tablo ızgarası oluşturur."""
+	valid = [
+		(int(l), int(t), int(w), int(h))
+		for (l, t, w, h) in (tile_rects or [])
+		if w > 0 and h > 0 and l > -10000 and t > -10000
+	]
+	if not valid:
+		return []
+	valid.sort(key=lambda r: (r[1], r[0]))
+	rows = []
+	current_row = []
+	row_top = None
+	for rect in valid:
+		if row_top is None or abs(rect[1] - row_top) <= row_tolerance:
+			if row_top is None:
+				row_top = rect[1]
+			current_row.append(rect)
+		else:
+			current_row.sort(key=lambda r: r[0])
+			rows.append(current_row)
+			current_row = [rect]
+			row_top = rect[1]
+	if current_row:
+		current_row.sort(key=lambda r: r[0])
+		rows.append(current_row)
+	return rows
+
+
+def _extract_insert_table_parts_jc(jc):
+	"""JABContext içinden 2B tablo karecikleri ızgarasını ve özel 'Tablo Ekle' düğme konumunu döndürür."""
+	if jc is None:
+		return ([], None)
+	tile_rects = []
+	custom_rect = [None]
+	visits = [0]
+
+	def _walk(cur_jc, depth):
+		if cur_jc is None or depth > 6 or visits[0] >= 40:
+			return
+		visits[0] += 1
+		try:
+			info = cur_jc.getAccessibleContextInfo()
+		except Exception:
+			return
+		if info is None:
+			return
+		role_en = getattr(info, "role_en_US", None)
+		name = (getattr(info, "name", None) or "").strip()
+		cc = int(getattr(info, "childrenCount", 0) or 0)
+		if role_en == "label":
+			nm = name.replace("İ", "i").replace("I", "ı").lower()
+			if nm == "tablo ekle":
+				x = getattr(info, "x", -1)
+				y = getattr(info, "y", -1)
+				w = getattr(info, "width", 0)
+				h = getattr(info, "height", 0)
+				if w > 0 and h > 0 and x > -10000 and y > -10000:
+					custom_rect[0] = (int(x), int(y), int(w), int(h))
+			return
+		if role_en == "panel" and cc >= 16:
+			is_tile_grid = False
+			try:
+				first_child = cur_jc.getAccessibleChildFromContext(0)
+				c_info = first_child.getAccessibleContextInfo() if first_child is not None else None
+				is_tile_grid = getattr(c_info, "role_en_US", None) == "panel"
+			except Exception:
+				is_tile_grid = False
+			if is_tile_grid:
+				for i in range(min(cc, 400)):
+					try:
+						tile_jc = cur_jc.getAccessibleChildFromContext(i)
+						t_info = tile_jc.getAccessibleContextInfo() if tile_jc is not None else None
+						if t_info is None or getattr(t_info, "role_en_US", None) != "panel":
+							continue
+						tx = getattr(t_info, "x", -1)
+						ty = getattr(t_info, "y", -1)
+						tw = getattr(t_info, "width", 0)
+						th = getattr(t_info, "height", 0)
+						if tw > 0 and th > 0 and tx > -10000 and ty > -10000:
+							tile_rects.append((int(tx), int(ty), int(tw), int(th)))
+					except Exception:
+						continue
+				return
+		for i in range(min(cc, 12)):
+			if visits[0] >= 40:
+				break
+			try:
+				child_jc = cur_jc.getAccessibleChildFromContext(i)
+			except Exception:
+				continue
+			_walk(child_jc, depth + 1)
+
+	_walk(jc, 0)
+	return (_build_table_picker_grid(tile_rects), custom_rect[0])
+
+
 def _find_adjacent_menu_item_index(items_meta, current_idx, direction):
 	"""Bağlam menüsünde bir sonraki/önceki etkin menü öğesinin dizinini döndürür."""
 	n = len(items_meta)
@@ -584,8 +733,12 @@ def _show_yes_no_dialog(title, message, on_yes):
 
 def _hover_location(loc):
 	"""Fare imlecini verilen dikdörtgenin merkezine taşıyıp MOVE olayı gönderir."""
-	cx = int(loc.left + loc.width // 2)
-	cy = int(loc.top + loc.height // 2)
+	if isinstance(loc, tuple):
+		left, top, width, height = loc
+	else:
+		left, top, width, height = loc.left, loc.top, loc.width, loc.height
+	cx = int(left + width // 2)
+	cy = int(top + height // 2)
 	winUser.setCursorPos(cx - 2, cy)
 	winUser.setCursorPos(cx, cy)
 	try:
@@ -3723,6 +3876,317 @@ class UyapLibraryPopupDialog(NVDAObject):
 				pass
 
 
+class UyapInsertTableDialog(NVDAObject):
+	"""Ekle > Tablo Ekle açılır boyut seçici penceresini klavye ve konuşma için erişilebilir yapar."""
+
+	def initOverlayClass(self):
+		self._tableGrid = []
+		self._customButtonRect = None
+		self._gridRow = 0
+		self._gridCol = 0
+		self._onCustomButton = False
+
+	def _get_name(self):
+		return "Tablo Ekle"
+
+	def _get_description(self):
+		return ""
+
+	def _loadTableGrid(self):
+		grid, custom_rect = _extract_insert_table_parts_jc(getattr(self, "jabContext", None))
+		if not grid:
+			tile_rects = []
+			nvda_custom = [None]
+			visited = [0]
+
+			def _walk_nvda(node, depth):
+				if node is None or depth > 6 or visited[0] >= 40:
+					return
+				visited[0] += 1
+				try:
+					role = getattr(node, "role", None)
+					children = getattr(node, "children", None) or []
+				except Exception:
+					return
+				if role == controlTypes.Role.STATICTEXT:
+					nm = (
+						(getattr(node, "name", None) or "")
+						.strip()
+						.replace("İ", "i")
+						.replace("I", "ı")
+						.lower()
+					)
+					if nm == "tablo ekle":
+						loc = getattr(node, "location", None)
+						if (
+							loc is not None
+							and loc.width > 0
+							and loc.height > 0
+							and loc.left > -10000
+							and loc.top > -10000
+						):
+							nvda_custom[0] = (
+								int(loc.left),
+								int(loc.top),
+								int(loc.width),
+								int(loc.height),
+							)
+					return
+				if (
+					role == controlTypes.Role.PANEL
+					and len(children) >= 16
+					and getattr(children[0], "role", None) == controlTypes.Role.PANEL
+				):
+					for ch in children[:400]:
+						try:
+							if getattr(ch, "role", None) != controlTypes.Role.PANEL:
+								continue
+							loc = getattr(ch, "location", None)
+							if (
+								loc is not None
+								and loc.width > 0
+								and loc.height > 0
+								and loc.left > -10000
+								and loc.top > -10000
+							):
+								tile_rects.append(
+									(
+										int(loc.left),
+										int(loc.top),
+										int(loc.width),
+										int(loc.height),
+									)
+								)
+						except Exception:
+							continue
+					return
+				for ch in children[:12]:
+					if visited[0] >= 40:
+						break
+					_walk_nvda(ch, depth + 1)
+
+			_walk_nvda(self, 0)
+			if tile_rects:
+				grid = _build_table_picker_grid(tile_rects)
+			if custom_rect is None:
+				custom_rect = nvda_custom[0]
+		self._tableGrid = grid
+		self._customButtonRect = custom_rect
+
+	def _ensureGridLoaded(self):
+		if not getattr(self, "_tableGrid", None):
+			self._loadTableGrid()
+		return bool(self._tableGrid)
+
+	def _resetGridState(self):
+		self._loadTableGrid()
+		self._gridRow = 0
+		self._gridCol = 0
+		self._onCustomButton = False
+		if self._tableGrid and self._tableGrid[0]:
+			try:
+				_hover_location(self._tableGrid[0][0])
+			except Exception:
+				pass
+
+	def _announceInitialSelection(self):
+		if not getattr(self, "_tableGrid", None) and getattr(self, "_customButtonRect", None) is None:
+			self._loadTableGrid()
+		if getattr(self, "_tableGrid", None) and self._tableGrid[0]:
+			ui.message(
+				"1 satır, 1 sütun. Yön tuşlarıyla boyut seçin, Enter ile ekleyin, özel tablo için Tab."
+			)
+		elif getattr(self, "_customButtonRect", None):
+			self._onCustomButton = True
+			ui.message("Tablo Ekle düğmesi, özel boyut")
+
+	def _announceCurrentCell(self, prefix=""):
+		if not getattr(self, "_tableGrid", None):
+			return
+		self._gridRow = max(0, min(self._gridRow, len(self._tableGrid) - 1))
+		row = self._tableGrid[self._gridRow]
+		if not row:
+			return
+		self._gridCol = max(0, min(self._gridCol, len(row) - 1))
+		try:
+			_hover_location(row[self._gridCol])
+		except Exception:
+			pass
+		ui.message(f"{prefix}{self._gridRow + 1} satır, {self._gridCol + 1} sütun")
+
+	def _announceCustomButton(self):
+		rect = getattr(self, "_customButtonRect", None)
+		if rect is not None:
+			try:
+				_hover_location(rect)
+			except Exception:
+				pass
+		ui.message("Tablo Ekle düğmesi, özel boyut")
+
+	@script(
+		gesture="kb:rightArrow",
+		description="Tablo ızgarasında sütun sayısını artırır",
+		category=_SCRIPT_CATEGORY,
+	)
+	def script_moveRight(self, gesture):
+		if getattr(self, "_onCustomButton", False):
+			self._announceCustomButton()
+			return
+		if not self._ensureGridLoaded():
+			return
+		self._gridRow = max(0, min(self._gridRow, len(self._tableGrid) - 1))
+		row_len = len(self._tableGrid[self._gridRow])
+		if self._gridCol < row_len - 1:
+			self._gridCol += 1
+			self._announceCurrentCell()
+		else:
+			self._announceCurrentCell("En sağda, ")
+
+	@script(
+		gesture="kb:leftArrow",
+		description="Tablo ızgarasında sütun sayısını azaltır",
+		category=_SCRIPT_CATEGORY,
+	)
+	def script_moveLeft(self, gesture):
+		if getattr(self, "_onCustomButton", False):
+			self._announceCustomButton()
+			return
+		if not self._ensureGridLoaded():
+			return
+		if self._gridCol > 0:
+			self._gridCol -= 1
+			self._announceCurrentCell()
+		else:
+			self._announceCurrentCell("En solda, ")
+
+	@script(
+		gesture="kb:downArrow",
+		description="Tablo ızgarasında satır sayısını artırır veya Tablo Ekle düğmesine geçer",
+		category=_SCRIPT_CATEGORY,
+	)
+	def script_moveDown(self, gesture):
+		if getattr(self, "_onCustomButton", False):
+			self._announceCustomButton()
+			return
+		if not self._ensureGridLoaded():
+			return
+		if self._gridRow < len(self._tableGrid) - 1:
+			self._gridRow += 1
+			self._announceCurrentCell()
+		elif getattr(self, "_customButtonRect", None):
+			self._onCustomButton = True
+			self._announceCustomButton()
+		else:
+			self._announceCurrentCell("En altta, ")
+
+	@script(
+		gesture="kb:upArrow",
+		description="Tablo ızgarasında satır sayısını azaltır veya ızgaraya döner",
+		category=_SCRIPT_CATEGORY,
+	)
+	def script_moveUp(self, gesture):
+		if getattr(self, "_onCustomButton", False):
+			if self._ensureGridLoaded():
+				self._onCustomButton = False
+				self._gridRow = len(self._tableGrid) - 1
+				self._announceCurrentCell()
+			else:
+				self._announceCustomButton()
+			return
+		if not self._ensureGridLoaded():
+			return
+		if self._gridRow > 0:
+			self._gridRow -= 1
+			self._announceCurrentCell()
+		else:
+			self._announceCurrentCell("En üstte, ")
+
+	@script(
+		gestures=["kb:tab", "kb:shift+tab"],
+		description="Tablo ızgarası ile özel Tablo Ekle düğmesi arasında geçiş yapar",
+		category=_SCRIPT_CATEGORY,
+	)
+	def script_toggleCustomButton(self, gesture):
+		self._ensureGridLoaded()
+		if getattr(self, "_onCustomButton", False) and self._tableGrid:
+			self._onCustomButton = False
+			self._announceCurrentCell("Tablo ızgarası, ")
+		elif getattr(self, "_customButtonRect", None):
+			self._onCustomButton = True
+			self._announceCustomButton()
+		elif self._tableGrid:
+			self._announceCurrentCell()
+
+	@script(
+		gesture="kb:home",
+		description="Tablo ızgarasında 1 satır, 1 sütun konumuna gider",
+		category=_SCRIPT_CATEGORY,
+	)
+	def script_firstCell(self, gesture):
+		if not self._ensureGridLoaded():
+			return
+		self._onCustomButton = False
+		self._gridRow = 0
+		self._gridCol = 0
+		self._announceCurrentCell()
+
+	@script(
+		gesture="kb:end",
+		description="Tablo ızgarasında en büyük boyuta gider",
+		category=_SCRIPT_CATEGORY,
+	)
+	def script_lastCell(self, gesture):
+		if not self._ensureGridLoaded():
+			return
+		self._onCustomButton = False
+		self._gridRow = len(self._tableGrid) - 1
+		self._gridCol = max(0, len(self._tableGrid[-1]) - 1)
+		self._announceCurrentCell()
+
+	@script(
+		gestures=["kb:enter", "kb:numpadEnter", "kb:space"],
+		description="Seçili tablo boyutunu ekler veya özel Tablo Ekle penceresini açar",
+		category=_SCRIPT_CATEGORY,
+	)
+	def script_activate(self, gesture):
+		self._ensureGridLoaded()
+		if getattr(self, "_onCustomButton", False) and getattr(self, "_customButtonRect", None):
+			_hover_location(self._customButtonRect)
+			mouseHandler.doPrimaryClick(releaseDelay=0.05)
+			ui.message("Özel tablo penceresi açılıyor")
+			return
+		if getattr(self, "_tableGrid", None):
+			self._gridRow = max(0, min(self._gridRow, len(self._tableGrid) - 1))
+			row = self._tableGrid[self._gridRow]
+			self._gridCol = max(0, min(self._gridCol, len(row) - 1))
+			rect = row[self._gridCol]
+			_hover_location(rect)
+			mouseHandler.doPrimaryClick(releaseDelay=0.05)
+			ui.message(f"{self._gridRow + 1} satır, {self._gridCol + 1} sütun tablo eklendi")
+			return
+		ui.message("Tablo boyutu seçilemedi")
+
+	@script(
+		gesture="kb:escape",
+		description="Tablo Ekle penceresini kapatır",
+		category=_SCRIPT_CATEGORY,
+	)
+	def script_closePopup(self, gesture):
+		try:
+			winUser.sendMessage(
+				self.windowHandle,
+				getattr(winUser, "WM_CLOSE", 0x0010),
+				0,
+				0,
+			)
+		except Exception:
+			try:
+				keyboardHandler.KeyboardInputGesture.fromName("alt+f4").send()
+			except Exception:
+				pass
+		ui.message("İptal edildi")
+
+
 class AppModule(appModuleHandler.AppModule):
 	"""UYAP Doküman Editörü için NVDA AppModule sınıfı."""
 
@@ -3919,6 +4383,7 @@ class AppModule(appModuleHandler.AppModule):
 		self.toggleClassicView()
 
 	def event_gainFocus(self, obj, nextHandler):
+		is_insert_table = False
 		try:
 			role = getattr(obj, "role", None)
 			if role in (controlTypes.Role.MENUITEM, controlTypes.Role.MENU):
@@ -3935,6 +4400,9 @@ class AppModule(appModuleHandler.AppModule):
 				obj._galleryRows = []
 				obj._galleryIndex = 0
 				obj._inGallery = not obj._hasLiveParentPopup()
+			elif isinstance(obj, UyapInsertTableDialog):
+				is_insert_table = True
+				obj._resetGridState()
 			elif isinstance(obj, UyapDocumentEditor) and _get_setting(
 				"promptClassicViewOnRibbon",
 				True,
@@ -3952,6 +4420,11 @@ class AppModule(appModuleHandler.AppModule):
 		except Exception:
 			pass
 		nextHandler()
+		if is_insert_table:
+			try:
+				obj._announceInitialSelection()
+			except Exception:
+				pass
 
 	def _get_statusBar(self):
 		fg = api.getForegroundObject()
@@ -4156,10 +4629,13 @@ class AppModule(appModuleHandler.AppModule):
 				role == controlTypes.Role.DIALOG
 				and getattr(obj, "windowClassName", None) == "SunAwtDialog"
 				and not (getattr(obj, "name", None) or "").strip()
-				and _get_library_popup_header_jc(jc)
 			):
-				clsList.insert(0, UyapLibraryPopupDialog)
-				return
+				if _get_library_popup_header_jc(jc):
+					clsList.insert(0, UyapLibraryPopupDialog)
+					return
+				if _is_insert_table_dialog_jc(jc):
+					clsList.insert(0, UyapInsertTableDialog)
+					return
 
 
 			if role == controlTypes.Role.PANEL and _is_layered_pane_jc(jc):
