@@ -2,6 +2,8 @@
 """UYAP Doküman Editörü için NVDA Uygulama Modülü."""
 
 from collections import deque
+import ctypes
+import ctypes.wintypes
 import os
 import re
 import time
@@ -578,6 +580,241 @@ def _extract_insert_table_parts_jc(jc):
 
 	_walk(jc, 0)
 	return (_build_table_picker_grid(tile_rects), custom_rect[0])
+
+
+def _is_window_visible(hwnd):
+	"""Verilen pencere tanıtıcısının geçerli ve görünür olup olmadığını döndürür."""
+	if not hwnd:
+		return False
+	try:
+		user32 = ctypes.windll.user32
+		return bool(user32.IsWindow(hwnd) and user32.IsWindowVisible(hwnd))
+	except Exception:
+		return False
+
+
+def _get_foreground_hwnd():
+	"""Ön plandaki Win32 pencere tanıtıcısını döndürür."""
+	try:
+		fn = getattr(winUser, "getForegroundWindow", None)
+		if callable(fn):
+			hwnd = fn()
+			return int(hwnd) if hwnd else None
+		hwnd = ctypes.windll.user32.GetForegroundWindow()
+		return int(hwnd) if hwnd else None
+	except Exception:
+		return None
+
+
+def _set_foreground_hwnd(hwnd):
+	"""Verilen pencereyi öne getirmeye çalışır."""
+	if not hwnd:
+		return
+	try:
+		fn = getattr(winUser, "setForegroundWindow", None)
+		if callable(fn):
+			fn(hwnd)
+			return
+		ctypes.windll.user32.SetForegroundWindow(hwnd)
+	except Exception:
+		pass
+
+
+def _find_visible_sun_awt_dialogs(pid, exclude_hwnd=None):
+	"""Belirtilen PID'e ait görünür SunAwtDialog pencerelerinin HWND listesini döndürür."""
+	if not pid:
+		return []
+	dialogs = []
+	try:
+		user32 = ctypes.windll.user32
+		WNDENUMPROC = ctypes.WINFUNCTYPE(
+			ctypes.wintypes.BOOL,
+			ctypes.wintypes.HWND,
+			ctypes.wintypes.LPARAM,
+		)
+
+		def _cb(hwnd, lparam):
+			try:
+				h = int(hwnd)
+				if exclude_hwnd is not None and h == int(exclude_hwnd):
+					return True
+				if not user32.IsWindowVisible(hwnd):
+					return True
+				proc_id = ctypes.wintypes.DWORD()
+				user32.GetWindowThreadProcessId(hwnd, ctypes.byref(proc_id))
+				if int(proc_id.value) != int(pid):
+					return True
+				cls_buf = ctypes.create_unicode_buffer(64)
+				user32.GetClassNameW(hwnd, cls_buf, 64)
+				if cls_buf.value == "SunAwtDialog":
+					dialogs.append(h)
+			except Exception:
+				pass
+			return True
+
+		user32.EnumWindows(WNDENUMPROC(_cb), 0)
+	except Exception:
+		pass
+	return dialogs
+
+
+def _get_nvda_object_for_hwnd(hwnd):
+	"""HWND için uygun NVDAObject nesnesini döndürür."""
+	if not hwnd:
+		return None
+	for getter in (api.getFocusObject, api.getForegroundObject):
+		try:
+			existing = getter()
+			if existing is not None and getattr(existing, "windowHandle", None) == hwnd:
+				return existing
+		except Exception:
+			pass
+	try:
+		from NVDAObjects.IAccessible import getNVDAObjectFromEvent
+
+		return getNVDAObjectFromEvent(hwnd, -4, 0)
+	except Exception:
+		return None
+
+
+def _find_first_dialog_control(dlg_obj):
+	"""Diyalog içinde salt-okunur olmayan ilk etkileşimli alt denetimi döndürür."""
+	if dlg_obj is None:
+		return None
+	primary_roles = {
+		controlTypes.Role.EDITABLETEXT,
+		getattr(controlTypes.Role, "SPINBUTTON", None),
+		controlTypes.Role.COMBOBOX,
+		controlTypes.Role.CHECKBOX,
+		controlTypes.Role.RADIOBUTTON,
+		controlTypes.Role.LIST,
+		controlTypes.Role.SLIDER,
+		controlTypes.Role.TAB,
+	}
+	primary_roles.discard(None)
+	secondary_roles = {
+		controlTypes.Role.BUTTON,
+		controlTypes.Role.TOGGLEBUTTON,
+	}
+	first_button = [None]
+	visited = [0]
+
+	def _walk(node, depth):
+		if node is None or depth > 8 or visited[0] >= 120:
+			return None
+		visited[0] += 1
+		try:
+			role = getattr(node, "role", None)
+			states = getattr(node, "states", None) or set()
+		except Exception:
+			return None
+		if (
+			controlTypes.State.INVISIBLE in states
+			or controlTypes.State.OFFSCREEN in states
+			or controlTypes.State.UNAVAILABLE in states
+		):
+			return None
+		if depth > 0 and (not states or controlTypes.State.FOCUSABLE in states):
+			if role in primary_roles:
+				if role != controlTypes.Role.EDITABLETEXT or controlTypes.State.READONLY not in states:
+					return node
+			elif role in secondary_roles and first_button[0] is None:
+				first_button[0] = node
+		try:
+			children = getattr(node, "children", None) or []
+		except Exception:
+			children = []
+		for ch in children:
+			if visited[0] >= 120:
+				break
+			found = _walk(ch, depth + 1)
+			if found is not None:
+				return found
+		return None
+
+	primary = _walk(dlg_obj, 0)
+	return primary if primary is not None else first_button[0]
+
+
+def _focus_first_control_in_dialog_hwnd(dialog_hwnd, attempt=0):
+	"""Açılan diyalog penceresinde odağı ilk etkileşimli denetime taşır."""
+	if not dialog_hwnd or not _is_window_visible(dialog_hwnd):
+		return
+	try:
+		focus = api.getFocusObject()
+		if (
+			focus is not None
+			and getattr(focus, "windowHandle", None) == dialog_hwnd
+			and getattr(focus, "role", None) != controlTypes.Role.DIALOG
+		):
+			return
+	except Exception:
+		pass
+
+	fg_hwnd = _get_foreground_hwnd()
+	if fg_hwnd != dialog_hwnd:
+		_set_foreground_hwnd(dialog_hwnd)
+		if attempt < 3:
+			core.callLater(100, _focus_first_control_in_dialog_hwnd, dialog_hwnd, attempt + 1)
+		return
+
+	dlg_obj = _get_nvda_object_for_hwnd(dialog_hwnd)
+	if dlg_obj is None:
+		return
+	target = _find_first_dialog_control(dlg_obj)
+	if target is None:
+		return
+
+	if attempt == 0 or _get_foreground_hwnd() != dialog_hwnd:
+		try:
+			target.setFocus()
+		except Exception:
+			pass
+		if attempt < 3:
+			core.callLater(120, _focus_first_control_in_dialog_hwnd, dialog_hwnd, attempt + 1)
+		return
+
+	if getattr(target, "role", None) == controlTypes.Role.EDITABLETEXT:
+		loc = getattr(target, "location", None)
+		if (
+			loc is not None
+			and getattr(loc, "width", 0) > 0
+			and getattr(loc, "height", 0) > 0
+			and getattr(loc, "left", -10001) > -10000
+			and getattr(loc, "top", -10001) > -10000
+		):
+			_hover_location(loc)
+			mouseHandler.doPrimaryClick(releaseDelay=0.05)
+	else:
+		try:
+			keyboardHandler.KeyboardInputGesture.fromName("tab").send()
+		except Exception:
+			pass
+
+
+def _watch_and_focus_new_dialog(pid, old_hwnd, attempt=0):
+	"""Yeni açılan modal SunAwtDialog penceresini yakalayıp odağı içine taşır."""
+	dialogs = _find_visible_sun_awt_dialogs(pid, exclude_hwnd=old_hwnd)
+	if not dialogs:
+		if attempt < 8:
+			core.callLater(100, _watch_and_focus_new_dialog, pid, old_hwnd, attempt + 1)
+		return
+
+	new_hwnd = dialogs[0]
+	try:
+		focus = api.getFocusObject()
+		if (
+			focus is not None
+			and getattr(focus, "windowHandle", None) == new_hwnd
+			and getattr(focus, "role", None) != controlTypes.Role.DIALOG
+		):
+			return
+	except Exception:
+		pass
+
+	if _get_foreground_hwnd() != new_hwnd:
+		_set_foreground_hwnd(new_hwnd)
+	core.callLater(100, _focus_first_control_in_dialog_hwnd, new_hwnd, 0)
 
 
 def _find_adjacent_menu_item_index(items_meta, current_idx, direction):
@@ -4151,9 +4388,16 @@ class UyapInsertTableDialog(NVDAObject):
 	def script_activate(self, gesture):
 		self._ensureGridLoaded()
 		if getattr(self, "_onCustomButton", False) and getattr(self, "_customButtonRect", None):
+			old_hwnd = getattr(self, "windowHandle", None)
+			pid = getattr(self, "processID", None)
 			_hover_location(self._customButtonRect)
 			mouseHandler.doPrimaryClick(releaseDelay=0.05)
 			ui.message("Özel tablo penceresi açılıyor")
+			if pid:
+				try:
+					core.callLater(120, _watch_and_focus_new_dialog, pid, old_hwnd, 0)
+				except Exception:
+					pass
 			return
 		if getattr(self, "_tableGrid", None):
 			self._gridRow = max(0, min(self._gridRow, len(self._tableGrid) - 1))
@@ -4403,6 +4647,14 @@ class AppModule(appModuleHandler.AppModule):
 			elif isinstance(obj, UyapInsertTableDialog):
 				is_insert_table = True
 				obj._resetGridState()
+			elif (
+				role == controlTypes.Role.DIALOG
+				and getattr(obj, "windowClassName", None) == "SunAwtDialog"
+				and (getattr(obj, "name", None) or "").strip()
+			):
+				dlg_hwnd = getattr(obj, "windowHandle", None)
+				if dlg_hwnd:
+					core.callLater(150, _focus_first_control_in_dialog_hwnd, dlg_hwnd, 0)
 			elif isinstance(obj, UyapDocumentEditor) and _get_setting(
 				"promptClassicViewOnRibbon",
 				True,

@@ -19,10 +19,11 @@
 - **Künye ayraç (`:`) ve asılı girinti hizalama kontrolü (`NVDA+Alt+H`):** Seçili dilekçe künyesinde başlık, ayraç (`:`), devam satırı ve asılı girinti (hanging) hizalarını 3 mm toleransla karşılaştırıp tek basışta özet okur, çift basışta ayrıntılı rapor penceresi açar.
 - **Tablo erişilebilirliği ve hücre gezinmesi:** Çok sütunlu tablolarda satır okumasının yalnızca aktif hücreye kırpılması (`_getLineOffsets`), NVDA `TABLE`/`TABLECELL` alan bildirimi (`satır/sütun`, `"tablo dışı"`), `Tab`/`Shift+Tab` hücre okuma ve `Ctrl+Alt+Oklar` ile hücreler arası gezinme.
 - **`Ekle > Tablo Ekle` açılır pencere erişilebilirliği (`UyapInsertTableDialog`):** İsimsiz `SunAwtDialog` içindeki 10×8 boyut seçici ızgarasının satır/sütun yön tuşları, `Home`/`End`, `Enter`/`Boşluk` ile ekleme, `Tab`/aşağı ok ile özel `Tablo Ekle` düğmesine geçiş ve `Escape` ile iptal edilmesinin desteklenmesi.
+- **Modal `SunAwtDialog` odak kurtarma (özel `Tablo Ekle` ve `Alt+F4` `Uyarı` pencereleri):** Özel `Tablo Ekle` düğmesine basıldığında veya isimli modal `SunAwtDialog` pencereleri açıldığında odak dışarıda veya `DIALOG` kabında takılı kalırsa pencerenin öne getirilip odağın ilk etkileşimli denetime taşınması.
 
 ## Test Edilecekler
 - Çok satırlı ve çok sütunlu bir UYAP tablosunda `Yukarı`/`Aşağı` oklarla yalnızca bulunulan hücrenin okunması, `Tab`/`Shift+Tab` ve `Ctrl+Alt+Oklar` ile hücreler arası geçişlerin doğrulanması.
-- `Ekle > Tablo Ekle` penceresinde yön tuşlarıyla satır/sütun seçip `Enter` ile tablo eklemenin, `Tab` ile özel `Tablo Ekle` düğmesinin ve `Escape` ile iptalin doğrulanması.
+- Özel `Tablo Ekle` penceresi ile `Alt+F4` `Uyarı` penceresinin doğrudan etkileşimli denetime odaklandığının doğrulanması.
 
 ## İleride Yapılacaklar
 - İsteğe bağlı: Tamamen boş sayfada `NVDA+Delete` iyileştirmesi.
