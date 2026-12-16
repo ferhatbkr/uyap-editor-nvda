@@ -928,6 +928,44 @@ def _watch_and_focus_new_dialog(pid, old_hwnd, attempt=0, app_module=None):
 	core.callLater(100, _focus_first_control_in_dialog_hwnd, new_hwnd, 0)
 
 
+def _find_first_visible_menu_item(menu_obj):
+	"""Açık üst menünün ilk görünür (mümkünse etkin) alt menü öğesini döndürür."""
+	if menu_obj is None:
+		return None
+	try:
+		children = getattr(menu_obj, "children", None) or []
+	except Exception:
+		return None
+	fallback = None
+	for ch in children:
+		try:
+			role = getattr(ch, "role", None)
+			if role not in (controlTypes.Role.MENUITEM, controlTypes.Role.MENU):
+				continue
+			states = getattr(ch, "states", None) or set()
+			if (
+				controlTypes.State.INVISIBLE in states
+				or controlTypes.State.OFFSCREEN in states
+			):
+				continue
+			loc = getattr(ch, "location", None)
+			if (
+				loc is None
+				or getattr(loc, "left", -10001) <= -10000
+				or getattr(loc, "top", -10001) <= -10000
+				or getattr(loc, "width", 0) <= 0
+				or getattr(loc, "height", 0) <= 0
+			):
+				continue
+			if controlTypes.State.UNAVAILABLE not in states:
+				return ch
+			if fallback is None:
+				fallback = ch
+		except Exception:
+			continue
+	return fallback
+
+
 def _find_adjacent_menu_item_index(items_meta, current_idx, direction):
 	"""Bağlam menüsünde bir sonraki/önceki etkin menü öğesinin dizinini döndürür."""
 	n = len(items_meta)
@@ -4765,6 +4803,7 @@ class AppModule(appModuleHandler.AppModule):
 		self._lastTabloEkleMenuTime = 0.0
 		self._staleInsertTablePopupHwnd = None
 		self._watchedCustomTableDialogHwnd = None
+		self._menuRecoveryToken = 0
 
 	def _findMenuBar(self, fg=None):
 		if fg is None:
@@ -5023,6 +5062,75 @@ class AppModule(appModuleHandler.AppModule):
 			pass
 		_activate_overlay_dialog(dlg_obj)
 
+	def _findOpenMenuBarMenu(self, fg=None):
+		menubar = self._findMenuBar(fg=fg)
+		if menubar is None:
+			return (None, None)
+		try:
+			menus = getattr(menubar, "children", None) or []
+		except Exception:
+			return (None, None)
+		for menu in menus:
+			try:
+				if getattr(menu, "role", None) != controlTypes.Role.MENU:
+					continue
+				states = getattr(menu, "states", None) or set()
+				if controlTypes.State.CHECKED in states:
+					return (menu, _find_first_visible_menu_item(menu))
+			except Exception:
+				continue
+		return (None, None)
+
+	def _recoverOpenMenuFocus(self, frame_obj, token, attempt=0):
+		if token != getattr(self, "_menuRecoveryToken", None):
+			return
+		try:
+			cur_focus = api.getFocusObject()
+		except Exception:
+			cur_focus = None
+		if cur_focus is not None:
+			f_role = getattr(cur_focus, "role", None)
+			f_parent = getattr(cur_focus, "parent", None)
+			is_stuck_frame = f_role == controlTypes.Role.FRAME
+			is_stuck_menu = (
+				f_role == controlTypes.Role.MENU
+				and f_parent is not None
+				and getattr(f_parent, "role", None) == controlTypes.Role.MENUBAR
+			)
+			if not (is_stuck_frame or is_stuck_menu):
+				return
+
+		try:
+			fg = frame_obj or api.getForegroundObject()
+		except Exception:
+			fg = frame_obj
+		open_menu, first_item = self._findOpenMenuBarMenu(fg=fg)
+		if open_menu is None:
+			return
+		if first_item is None:
+			if attempt < 3:
+				core.callLater(80, self._recoverOpenMenuFocus, fg, token, attempt + 1)
+			return
+		if attempt == 0:
+			try:
+				_hover_location(first_item.location)
+			except Exception:
+				pass
+			core.callLater(90, self._recoverOpenMenuFocus, fg, token, 1)
+			return
+		if attempt == 1:
+			try:
+				keyboardHandler.KeyboardInputGesture.fromName("downArrow").send()
+			except Exception:
+				pass
+			core.callLater(90, self._recoverOpenMenuFocus, fg, token, 2)
+			return
+		if attempt == 2:
+			try:
+				_hover_location(first_item.location)
+			except Exception:
+				pass
+
 	def event_foreground(self, obj, nextHandler):
 		nextHandler()
 		try:
@@ -5046,6 +5154,8 @@ class AppModule(appModuleHandler.AppModule):
 		is_insert_table = False
 		is_message_dialog = False
 		try:
+			self._menuRecoveryToken = getattr(self, "_menuRecoveryToken", 0) + 1
+			menu_tok = self._menuRecoveryToken
 			role = getattr(obj, "role", None)
 			if role in (controlTypes.Role.MENUITEM, controlTypes.Role.MENU):
 				if role == controlTypes.Role.MENUITEM:
@@ -5066,6 +5176,18 @@ class AppModule(appModuleHandler.AppModule):
 					self._lastContextPopup = parent
 					self._lastContextMenuItem = obj
 					self._lastContextMenuHwnd = getattr(obj, "windowHandle", None)
+				elif (
+					role == controlTypes.Role.MENU
+					and parent is not None
+					and getattr(parent, "role", None) == controlTypes.Role.MENUBAR
+				):
+					fg = api.getForegroundObject()
+					core.callLater(60, self._recoverOpenMenuFocus, fg, menu_tok, 0)
+			elif (
+				role == controlTypes.Role.FRAME
+				and getattr(obj, "windowClassName", None) == "SunAwtFrame"
+			):
+				core.callLater(50, self._recoverOpenMenuFocus, obj, menu_tok, 0)
 			elif isinstance(obj, UyapLibraryPopupDialog):
 				obj._galleryItems = []
 				obj._galleryRows = []
