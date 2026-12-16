@@ -485,6 +485,65 @@ def _is_insert_table_dialog_jc(jc):
 	return bool(state["has_grid"] and (state["has_custom_label"] or state["has_size_label"]))
 
 
+def _is_message_dialog_jc(jc):
+	"""JABContext'in yalnızca mesaj metni ve düğmelerden oluşan bir diyalog olup olmadığını döndürür."""
+	if jc is None:
+		return False
+	state = {"buttons": 0, "disqualified": False}
+	visits = [0]
+	disqualifying_roles = {
+		"combo box",
+		"list",
+		"spin box",
+		"table",
+		"tree",
+		"page tab list",
+		"check box",
+		"radio button",
+		"slider",
+		"password text",
+	}
+
+	def _walk(cur_jc, depth):
+		if cur_jc is None or depth > 7 or visits[0] >= 60 or state["disqualified"]:
+			return
+		visits[0] += 1
+		try:
+			info = cur_jc.getAccessibleContextInfo()
+		except Exception:
+			return
+		if info is None:
+			return
+		role_en = (getattr(info, "role_en_US", None) or "").strip().lower()
+		states_raw = getattr(info, "states_en_US", None)
+		if not states_raw:
+			states_raw = getattr(info, "states", None) or ""
+		states_set = {s.strip().lower() for s in str(states_raw).split(",") if s.strip()}
+		if "invisible" in states_set or "offscreen" in states_set:
+			return
+		if role_en in disqualifying_roles:
+			state["disqualified"] = True
+			return
+		if role_en == "text" and "editable" in states_set:
+			state["disqualified"] = True
+			return
+		if role_en == "push button":
+			state["buttons"] += 1
+			return
+		cc = int(getattr(info, "childrenCount", 0) or 0)
+		for i in range(min(cc, 20)):
+			if visits[0] >= 60 or state["disqualified"]:
+				break
+			try:
+				child_jc = cur_jc.getAccessibleChildFromContext(i)
+			except Exception:
+				continue
+			_walk(child_jc, depth + 1)
+
+	_walk(jc, 0)
+	return bool(not state["disqualified"] and state["buttons"] >= 1)
+
+
 def _build_table_picker_grid(tile_rects, row_tolerance=8):
 	"""Dikdörtgen koordinatlarından satır-öncelikli 2B tablo ızgarası oluşturur."""
 	valid = [
@@ -677,6 +736,49 @@ def _get_nvda_object_for_hwnd(hwnd):
 		return None
 
 
+def _create_fresh_nvda_object_for_hwnd(hwnd):
+	"""Önbellekteki odak/ön plan nesnesini kullanmadan HWND için taze NVDAObject oluşturur."""
+	if not hwnd:
+		return None
+	try:
+		from NVDAObjects.IAccessible import getNVDAObjectFromEvent
+
+		return getNVDAObjectFromEvent(hwnd, -4, 0)
+	except Exception:
+		return None
+
+
+def _activate_overlay_dialog(dlg_obj):
+	"""Özel kaplama diyaloğunu öne getirip NVDA odağını yerleştirir ve seslendirir."""
+	if dlg_obj is None:
+		return
+	hwnd = getattr(dlg_obj, "windowHandle", None)
+	if hwnd:
+		_set_foreground_hwnd(hwnd)
+	try:
+		api.setFocusObject(dlg_obj)
+	except Exception:
+		pass
+	try:
+		if isinstance(dlg_obj, UyapInsertTableDialog):
+			dlg_obj._resetGridState()
+		elif isinstance(dlg_obj, UyapMessageDialog):
+			dlg_obj._resetButtons()
+	except Exception:
+		pass
+	try:
+		speech.speakObject(dlg_obj, reason=controlTypes.OutputReason.FOCUS)
+	except Exception:
+		pass
+	try:
+		if isinstance(dlg_obj, UyapInsertTableDialog):
+			dlg_obj._announceInitialSelection()
+		elif isinstance(dlg_obj, UyapMessageDialog):
+			dlg_obj._announceCurrentButton()
+	except Exception:
+		pass
+
+
 def _find_first_dialog_control(dlg_obj):
 	"""Diyalog içinde salt-okunur olmayan ilk etkileşimli alt denetimi döndürür."""
 	if dlg_obj is None:
@@ -792,15 +894,24 @@ def _focus_first_control_in_dialog_hwnd(dialog_hwnd, attempt=0):
 			pass
 
 
-def _watch_and_focus_new_dialog(pid, old_hwnd, attempt=0):
+def _watch_and_focus_new_dialog(pid, old_hwnd, attempt=0, app_module=None):
 	"""Yeni açılan modal SunAwtDialog penceresini yakalayıp odağı içine taşır."""
 	dialogs = _find_visible_sun_awt_dialogs(pid, exclude_hwnd=old_hwnd)
 	if not dialogs:
 		if attempt < 8:
-			core.callLater(100, _watch_and_focus_new_dialog, pid, old_hwnd, attempt + 1)
+			core.callLater(
+				100,
+				_watch_and_focus_new_dialog,
+				pid,
+				old_hwnd,
+				attempt + 1,
+				app_module,
+			)
 		return
 
 	new_hwnd = dialogs[0]
+	if app_module is not None:
+		app_module._watchedCustomTableDialogHwnd = new_hwnd
 	try:
 		focus = api.getFocusObject()
 		if (
@@ -4390,12 +4501,17 @@ class UyapInsertTableDialog(NVDAObject):
 		if getattr(self, "_onCustomButton", False) and getattr(self, "_customButtonRect", None):
 			old_hwnd = getattr(self, "windowHandle", None)
 			pid = getattr(self, "processID", None)
+			am = getattr(self, "appModule", None)
+			if am is not None:
+				am._staleInsertTablePopupHwnd = old_hwnd
+				am._watchedCustomTableDialogHwnd = None
+				am._lastTabloEkleMenuTime = 0.0
 			_hover_location(self._customButtonRect)
 			mouseHandler.doPrimaryClick(releaseDelay=0.05)
 			ui.message("Özel tablo penceresi açılıyor")
 			if pid:
 				try:
-					core.callLater(120, _watch_and_focus_new_dialog, pid, old_hwnd, 0)
+					core.callLater(120, _watch_and_focus_new_dialog, pid, old_hwnd, 0, am)
 				except Exception:
 					pass
 			return
@@ -4431,6 +4547,206 @@ class UyapInsertTableDialog(NVDAObject):
 		ui.message("İptal edildi")
 
 
+class UyapMessageDialog(NVDAObject):
+	"""Uyarı / kayıt sorgusu gibi modal Swing mesaj pencerelerini klavyeyle erişilebilir yapar."""
+
+	def initOverlayClass(self):
+		self._dialogButtons = []
+		self._buttonIndex = 0
+		self._dialogMessage = None
+
+	def _loadDialogParts(self):
+		msg_parts = []
+		buttons = []
+		visited = [0]
+
+		def _walk(node, depth):
+			if node is None or depth > 8 or visited[0] >= 80:
+				return
+			visited[0] += 1
+			try:
+				role = getattr(node, "role", None)
+				states = getattr(node, "states", None) or set()
+			except Exception:
+				return
+			if (
+				controlTypes.State.INVISIBLE in states
+				or controlTypes.State.OFFSCREEN in states
+			):
+				return
+			if role == controlTypes.Role.EDITABLETEXT and controlTypes.State.READONLY in states:
+				txt = ""
+				try:
+					ti = node.makeTextInfo(getattr(textInfos, "POSITION_ALL", "all"))
+					txt = getattr(ti, "text", "") or ""
+				except Exception:
+					txt = getattr(node, "value", None) or getattr(node, "name", None) or ""
+				clean = " ".join(str(txt).split())
+				if clean:
+					msg_parts.append(clean)
+				return
+			if role == controlTypes.Role.STATICTEXT:
+				clean = " ".join((getattr(node, "name", None) or "").split())
+				if clean:
+					msg_parts.append(clean)
+				return
+			if role == controlTypes.Role.BUTTON:
+				if controlTypes.State.UNAVAILABLE not in states:
+					loc = getattr(node, "location", None)
+					if (
+						loc is not None
+						and getattr(loc, "width", 0) > 0
+						and getattr(loc, "height", 0) > 0
+						and getattr(loc, "left", -10001) > -10000
+						and getattr(loc, "top", -10001) > -10000
+					):
+						buttons.append(node)
+				return
+			try:
+				children = getattr(node, "children", None) or []
+			except Exception:
+				children = []
+			for ch in children:
+				if visited[0] >= 80:
+					break
+				_walk(ch, depth + 1)
+
+		_walk(self, 0)
+		buttons.sort(
+			key=lambda b: (
+				int(getattr(b.location, "top", 0)) // 16,
+				int(getattr(b.location, "left", 0)),
+			)
+		)
+		self._dialogButtons = buttons
+		self._dialogMessage = " ".join(msg_parts).strip()
+
+	def _get_description(self):
+		if getattr(self, "_dialogMessage", None) is None:
+			self._loadDialogParts()
+		return self._dialogMessage or ""
+
+	def _resetButtons(self):
+		self._loadDialogParts()
+		self._buttonIndex = 0
+		if self._dialogButtons:
+			try:
+				_hover_location(self._dialogButtons[0].location)
+			except Exception:
+				pass
+
+	def _ensureButtonsLoaded(self):
+		if not getattr(self, "_dialogButtons", None):
+			self._loadDialogParts()
+		return bool(self._dialogButtons)
+
+	def _announceCurrentButton(self):
+		if not self._ensureButtonsLoaded():
+			return
+		self._buttonIndex = max(0, min(self._buttonIndex, len(self._dialogButtons) - 1))
+		btn = self._dialogButtons[self._buttonIndex]
+		try:
+			loc = getattr(btn, "location", None)
+			if loc is not None:
+				_hover_location(loc)
+		except Exception:
+			pass
+		label = (getattr(btn, "name", None) or "").strip() or f"Düğme {self._buttonIndex + 1}"
+		ui.message(f"{label} düğme, {self._buttonIndex + 1} / {len(self._dialogButtons)}")
+
+	@script(
+		gestures=["kb:tab", "kb:rightArrow", "kb:downArrow"],
+		description="Diyalogdaki sonraki düğmeye geçer",
+		category=_SCRIPT_CATEGORY,
+	)
+	def script_nextButton(self, gesture):
+		if not self._ensureButtonsLoaded():
+			return
+		self._buttonIndex = (self._buttonIndex + 1) % len(self._dialogButtons)
+		self._announceCurrentButton()
+
+	@script(
+		gestures=["kb:shift+tab", "kb:leftArrow", "kb:upArrow"],
+		description="Diyalogdaki önceki düğmeye geçer",
+		category=_SCRIPT_CATEGORY,
+	)
+	def script_prevButton(self, gesture):
+		if not self._ensureButtonsLoaded():
+			return
+		self._buttonIndex = (self._buttonIndex - 1) % len(self._dialogButtons)
+		self._announceCurrentButton()
+
+	@script(
+		gesture="kb:home",
+		description="Diyalogdaki ilk düğmeye gider",
+		category=_SCRIPT_CATEGORY,
+	)
+	def script_firstButton(self, gesture):
+		if not self._ensureButtonsLoaded():
+			return
+		self._buttonIndex = 0
+		self._announceCurrentButton()
+
+	@script(
+		gesture="kb:end",
+		description="Diyalogdaki son düğmeye gider",
+		category=_SCRIPT_CATEGORY,
+	)
+	def script_lastButton(self, gesture):
+		if not self._ensureButtonsLoaded():
+			return
+		self._buttonIndex = len(self._dialogButtons) - 1
+		self._announceCurrentButton()
+
+	@script(
+		gestures=["kb:enter", "kb:numpadEnter", "kb:space"],
+		description="Seçili diyalog düğmesine basar",
+		category=_SCRIPT_CATEGORY,
+	)
+	def script_activateButton(self, gesture):
+		if not self._ensureButtonsLoaded():
+			return
+		self._buttonIndex = max(0, min(self._buttonIndex, len(self._dialogButtons) - 1))
+		btn = self._dialogButtons[self._buttonIndex]
+		_set_foreground_hwnd(getattr(self, "windowHandle", None))
+		_hover_location(btn.location)
+		mouseHandler.doPrimaryClick(releaseDelay=0.05)
+
+	@script(
+		gesture="kb:escape",
+		description="Diyalogu iptal eder",
+		category=_SCRIPT_CATEGORY,
+	)
+	def script_cancelDialog(self, gesture):
+		self._ensureButtonsLoaded()
+		cancel_btn = None
+		for btn in self._dialogButtons:
+			nm = (
+				(getattr(btn, "name", None) or "")
+				.strip()
+				.replace("İ", "i")
+				.replace("I", "ı")
+				.lower()
+			)
+			if nm in ("vazgeç", "iptal"):
+				cancel_btn = btn
+				break
+		if cancel_btn is not None:
+			_set_foreground_hwnd(getattr(self, "windowHandle", None))
+			_hover_location(cancel_btn.location)
+			mouseHandler.doPrimaryClick(releaseDelay=0.05)
+			return
+		try:
+			winUser.sendMessage(
+				self.windowHandle,
+				getattr(winUser, "WM_CLOSE", 0x0010),
+				0,
+				0,
+			)
+		except Exception:
+			pass
+
+
 class AppModule(appModuleHandler.AppModule):
 	"""UYAP Doküman Editörü için NVDA AppModule sınıfı."""
 
@@ -4446,6 +4762,9 @@ class AppModule(appModuleHandler.AppModule):
 		self._checkedClassicViewHwnds = set()
 		self._pendingClassicMenuValue = None
 		self._pendingClassicMenuPath = None
+		self._lastTabloEkleMenuTime = 0.0
+		self._staleInsertTablePopupHwnd = None
+		self._watchedCustomTableDialogHwnd = None
 
 	def _findMenuBar(self, fg=None):
 		if fg is None:
@@ -4626,11 +4945,119 @@ class AppModule(appModuleHandler.AppModule):
 	def script_toggleClassicView(self, gesture):
 		self.toggleClassicView()
 
+	def _closeStaleInsertTablePopup(self):
+		stale_hwnd = getattr(self, "_staleInsertTablePopupHwnd", None)
+		if not stale_hwnd:
+			return
+		custom_hwnd = getattr(self, "_watchedCustomTableDialogHwnd", None)
+		if custom_hwnd and _is_window_visible(custom_hwnd):
+			return
+		self._staleInsertTablePopupHwnd = None
+		self._watchedCustomTableDialogHwnd = None
+		if _is_window_visible(stale_hwnd):
+			try:
+				winUser.sendMessage(
+					stale_hwnd,
+					getattr(winUser, "WM_CLOSE", 0x0010),
+					0,
+					0,
+				)
+			except Exception:
+				pass
+
+	def _upgradeAndFocusInsertTableDialog(self, hwnd):
+		if not hwnd or not _is_window_visible(hwnd):
+			return
+		if hwnd == getattr(self, "_staleInsertTablePopupHwnd", None):
+			return
+		try:
+			cur_focus = api.getFocusObject()
+			if (
+				isinstance(cur_focus, UyapInsertTableDialog)
+				and getattr(cur_focus, "windowHandle", None) == hwnd
+			):
+				return
+		except Exception:
+			pass
+		fresh = _create_fresh_nvda_object_for_hwnd(hwnd)
+		if isinstance(fresh, UyapInsertTableDialog):
+			self._lastTabloEkleMenuTime = 0.0
+			_activate_overlay_dialog(fresh)
+
+	def _checkAndFocusInsertTablePopup(self, attempt=0):
+		pid = getattr(self, "processID", None)
+		dialogs = _find_visible_sun_awt_dialogs(
+			pid,
+			exclude_hwnd=getattr(self, "_staleInsertTablePopupHwnd", None),
+		)
+		for dlg_hwnd in dialogs:
+			fresh = _create_fresh_nvda_object_for_hwnd(dlg_hwnd)
+			if isinstance(fresh, UyapInsertTableDialog):
+				try:
+					cur_focus = api.getFocusObject()
+					if (
+						isinstance(cur_focus, UyapInsertTableDialog)
+						and getattr(cur_focus, "windowHandle", None) == dlg_hwnd
+					):
+						return
+				except Exception:
+					pass
+				_activate_overlay_dialog(fresh)
+				return
+		if attempt < 6:
+			core.callLater(100, self._checkAndFocusInsertTablePopup, attempt + 1)
+
+	def _ensureOverlayDialogFocused(self, dlg_obj):
+		hwnd = getattr(dlg_obj, "windowHandle", None)
+		if not hwnd or not _is_window_visible(hwnd):
+			return
+		try:
+			cur_focus = api.getFocusObject()
+			if (
+				cur_focus is not None
+				and getattr(cur_focus, "windowHandle", None) == hwnd
+				and isinstance(cur_focus, type(dlg_obj))
+			):
+				return
+		except Exception:
+			pass
+		_activate_overlay_dialog(dlg_obj)
+
+	def event_foreground(self, obj, nextHandler):
+		nextHandler()
+		try:
+			if isinstance(obj, (UyapInsertTableDialog, UyapMessageDialog)):
+				core.callLater(100, self._ensureOverlayDialogFocused, obj)
+			elif (
+				getattr(obj, "role", None) == controlTypes.Role.DIALOG
+				and getattr(obj, "windowClassName", None) == "SunAwtDialog"
+				and not isinstance(obj, UyapLibraryPopupDialog)
+			):
+				hwnd = getattr(obj, "windowHandle", None)
+				nm = (getattr(obj, "name", None) or "").strip()
+				if hwnd and not nm:
+					core.callLater(120, self._upgradeAndFocusInsertTableDialog, hwnd)
+				elif hwnd and nm:
+					core.callLater(150, _focus_first_control_in_dialog_hwnd, hwnd, 0)
+		except Exception:
+			pass
+
 	def event_gainFocus(self, obj, nextHandler):
 		is_insert_table = False
+		is_message_dialog = False
 		try:
 			role = getattr(obj, "role", None)
 			if role in (controlTypes.Role.MENUITEM, controlTypes.Role.MENU):
+				if role == controlTypes.Role.MENUITEM:
+					nm = (
+						(getattr(obj, "name", None) or "")
+						.strip()
+						.replace("İ", "i")
+						.replace("I", "ı")
+						.lower()
+					)
+					if nm == "tablo ekle":
+						self._lastTabloEkleMenuTime = time.monotonic()
 				parent = getattr(obj, "parent", None)
 				if (
 					parent is not None
@@ -4646,35 +5073,49 @@ class AppModule(appModuleHandler.AppModule):
 				obj._inGallery = not obj._hasLiveParentPopup()
 			elif isinstance(obj, UyapInsertTableDialog):
 				is_insert_table = True
+				self._lastTabloEkleMenuTime = 0.0
 				obj._resetGridState()
+			elif isinstance(obj, UyapMessageDialog):
+				is_message_dialog = True
+				obj._resetButtons()
 			elif (
 				role == controlTypes.Role.DIALOG
 				and getattr(obj, "windowClassName", None) == "SunAwtDialog"
-				and (getattr(obj, "name", None) or "").strip()
 			):
 				dlg_hwnd = getattr(obj, "windowHandle", None)
-				if dlg_hwnd:
-					core.callLater(150, _focus_first_control_in_dialog_hwnd, dlg_hwnd, 0)
-			elif isinstance(obj, UyapDocumentEditor) and _get_setting(
-				"promptClassicViewOnRibbon",
-				True,
-			):
-				fg = api.getForegroundObject()
-				hwnd = (
-					getattr(fg, "windowHandle", None) if fg is not None else None
-				) or getattr(obj, "windowHandle", None)
-				if hwnd and hwnd not in self._checkedClassicViewHwnds:
-					self._checkedClassicViewHwnds.add(hwnd)
-					core.callLater(
-						600,
-						lambda h=hwnd: self._checkAndPromptClassicView(h),
-					)
+				if (getattr(obj, "name", None) or "").strip():
+					if dlg_hwnd:
+						core.callLater(150, _focus_first_control_in_dialog_hwnd, dlg_hwnd, 0)
+				elif dlg_hwnd:
+					core.callLater(120, self._upgradeAndFocusInsertTableDialog, dlg_hwnd)
+			elif isinstance(obj, UyapDocumentEditor):
+				self._closeStaleInsertTablePopup()
+				last_menu_t = getattr(self, "_lastTabloEkleMenuTime", 0.0)
+				if last_menu_t and (time.monotonic() - last_menu_t) <= 2.0:
+					self._lastTabloEkleMenuTime = 0.0
+					core.callLater(120, self._checkAndFocusInsertTablePopup, 0)
+				if _get_setting("promptClassicViewOnRibbon", True):
+					fg = api.getForegroundObject()
+					hwnd = (
+						getattr(fg, "windowHandle", None) if fg is not None else None
+					) or getattr(obj, "windowHandle", None)
+					if hwnd and hwnd not in self._checkedClassicViewHwnds:
+						self._checkedClassicViewHwnds.add(hwnd)
+						core.callLater(
+							600,
+							lambda h=hwnd: self._checkAndPromptClassicView(h),
+						)
 		except Exception:
 			pass
 		nextHandler()
 		if is_insert_table:
 			try:
 				obj._announceInitialSelection()
+			except Exception:
+				pass
+		elif is_message_dialog:
+			try:
+				obj._announceCurrentButton()
 			except Exception:
 				pass
 
@@ -4888,6 +5329,16 @@ class AppModule(appModuleHandler.AppModule):
 				if _is_insert_table_dialog_jc(jc):
 					clsList.insert(0, UyapInsertTableDialog)
 					return
+
+			if (
+				role == controlTypes.Role.DIALOG
+				and getattr(obj, "windowClassName", None) == "SunAwtDialog"
+				and (getattr(obj, "name", None) or "").strip()
+				and controlTypes.State.MODAL in (getattr(obj, "states", None) or set())
+				and _is_message_dialog_jc(jc)
+			):
+				clsList.insert(0, UyapMessageDialog)
+				return
 
 
 			if role == controlTypes.Role.PANEL and _is_layered_pane_jc(jc):
