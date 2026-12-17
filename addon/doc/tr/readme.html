@@ -52,9 +52,9 @@
   <header>
     <h1>UYAP Doküman Editörü İyileştirmeleri</h1>
     <p>
-      <strong>Sürüm:</strong> 1.1.0<br>
+      <strong>Sürüm:</strong> 1.2.0<br>
       <strong>Geliştirici:</strong> Av. Ferhat Bakıroğlu &lt;<a href="mailto:audivisplayer@gmail.com">audivisplayer@gmail.com</a>&gt;<br>
-      <strong>Uyumluluk:</strong> NVDA 2024.1 ve üzeri (NVDA 2026.3.2 ile test edilmiştir)<br>
+      <strong>Uyumluluk:</strong> NVDA 2024.1 ve üzeri (NVDA 2026.3 ile test edilmiştir)<br>
       <strong>Lisans:</strong> Apache License 2.0
     </p>
   </header>
@@ -76,6 +76,9 @@
         <li>Biçimlendirme kısayollarında sözlü geri bildirim ve <code>NVDA+F</code> için doğru hizalama/girinti okuması.</li>
         <li>Ribbon arayüzünde açılış algılandığında klasik menü önerisi ve <code>NVDA+Alt+K</code> ile taşınabilir klasik menü geçişi.</li>
         <li><code>NVDA+Alt+H</code> ile seçili dilekçe künyesinde başlık, ayraç (<code>:</code>), devam satırı ve asılı girinti hizalama kontrolü.</li>
+        <li>Çok sütunlu tablo erişilebilirliği (yalnızca aktif hücreyi okuma, satır/sütun bildirimi, <code>Tab</code>/<code>Shift+Tab</code> hücre okuma) ve <code>Ctrl+Alt+Oklar</code> ile hücreler arası gezinme.</li>
+        <li><code>Ekle &gt; Tablo Ekle</code> açılır penceresinin klavyeyle boyut seçimi, özel tablo penceresine geçiş ve dönüşte arka plan penceresinin kapatılması.</li>
+        <li><code>Alt+F4</code> çıkışındaki <em>Uyarı</em> gibi modal mesaj pencerelerinde soru metninin okunması ve düğmeler arasında klavyeyle gezinme ile <code>Alt+Harf</code> üst menü odak kurtarma.</li>
         <li>NVDA Ayarlar penceresi altında yapılandırılabilir seçenekler.</li>
       </ul>
     </section>
@@ -126,7 +129,7 @@
           </tr>
           <tr>
             <td><kbd>Tab</kbd> / <kbd>Shift+Tab</kbd></td>
-            <td>Sekme hareketinden sonra imlecin sayfanın sol kenarından santimetre konumunu bildirir (metrik ayarı açıksa).</td>
+            <td>Sekme hareketinden sonra imlecin sayfanın sol kenarından santimetre konumunu bildirir (metrik ayarı açıksa); tablo içindeyken yeni odaklanılan hücreyi okur.</td>
           </tr>
           <tr>
             <td><kbd>Ctrl+Yukarı</kbd> / <kbd>Ctrl+Aşağı</kbd></td>
@@ -183,6 +186,18 @@
           <tr>
             <td>Bağlam menüsü kitaplık penceresi (<kbd>Yukarı</kbd>/<kbd>Aşağı</kbd>, <kbd>Sağ</kbd>/<kbd>Sol</kbd>, <kbd>Tab</kbd>/<kbd>Shift+Tab</kbd>, <kbd>Home</kbd>/<kbd>End</kbd>, <kbd>Enter</kbd>/<kbd>Boşluk</kbd>, <kbd>Escape</kbd>)</td>
             <td><em>Madde işaretleri</em> veya <em>Numaralandırma</em> alt penceresinde menüde gezinmeyi sürdürür; <kbd>Sağ ok</kbd>, <kbd>Enter</kbd> veya <kbd>Boşluk</kbd> ile stillere girer; <kbd>Sağ</kbd>/<kbd>Sol</kbd>/<kbd>Tab</kbd>/<kbd>Home</kbd>/<kbd>End</kbd> ile stilleri gezer; <kbd>Enter</kbd>/<kbd>Boşluk</kbd> ile uygular; <kbd>Escape</kbd> ile menüyü kapatır.</td>
+          </tr>
+          <tr>
+            <td><kbd>Ctrl+Alt+Oklar</kbd> (<kbd>Sağ</kbd>/<kbd>Sol</kbd>/<kbd>Aşağı</kbd>/<kbd>Yukarı</kbd>)</td>
+            <td>Tablo içinde önceki/sonraki sütun ve satır hücreleri arasında gezinip yeni hücreyi okur.</td>
+          </tr>
+          <tr>
+            <td><code>Ekle &gt; Tablo Ekle</code> penceresi (<kbd>Yön tuşları</kbd>, <kbd>Home</kbd>/<kbd>End</kbd>, <kbd>Tab</kbd>/<kbd>Shift+Tab</kbd>, <kbd>Enter</kbd>/<kbd>Boşluk</kbd>, <kbd>Escape</kbd>)</td>
+            <td>10×8 tablo ızgarasında boyut seçer, <kbd>Tab</kbd> ile özel <em>Tablo Ekle</em> penceresine geçer, <kbd>Enter</kbd>/<kbd>Boşluk</kbd> ile uygular ve <kbd>Escape</kbd> ile iptal eder.</td>
+          </tr>
+          <tr>
+            <td>Modal mesaj pencereleri (ör. <em>Uyarı</em>: <kbd>Tab</kbd>/<kbd>Shift+Tab</kbd>, <kbd>Yön tuşları</kbd>, <kbd>Home</kbd>/<kbd>End</kbd>, <kbd>Enter</kbd>/<kbd>Boşluk</kbd>, <kbd>Escape</kbd>)</td>
+            <td>Mesaj metnini okur; <em>Evet</em>/<em>Hayır</em>/<em>Vazgeç</em> düğmeleri arasında gezer, seçili düğmeye basar veya <kbd>Escape</kbd> ile iptal eder.</td>
           </tr>
         </tbody>
       </table>

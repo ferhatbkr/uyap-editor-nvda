@@ -52,9 +52,9 @@
   <header>
     <h1>UYAP Doküman Editörü İyileştirmeleri (UYAP Document Editor Enhancements)</h1>
     <p>
-      <strong>Version:</strong> 1.1.0<br>
+      <strong>Version:</strong> 1.2.0<br>
       <strong>Author:</strong> Av. Ferhat Bakıroğlu &lt;<a href="mailto:audivisplayer@gmail.com">audivisplayer@gmail.com</a>&gt;<br>
-      <strong>Compatibility:</strong> NVDA 2024.1 and later (tested with NVDA 2026.3.2)<br>
+      <strong>Compatibility:</strong> NVDA 2024.1 and later (tested with NVDA 2026.3)<br>
       <strong>License:</strong> Apache License 2.0
     </p>
   </header>
@@ -75,6 +75,9 @@
         <li>Adds Word-style paragraph navigation, paragraph selection, page navigation (<code>Ctrl+PageUp</code> / <code>Ctrl+PageDown</code>), alignment shortcuts, font size shortcuts, formatting speech feedback, and enhanced <code>NVDA+F</code> formatting reporting.</li>
         <li>Detects inaccessible Ribbon mode on startup and provides a portable Classic View toggle via <code>NVDA+Alt+K</code>.</li>
         <li>Checks petition header colon, indented continuation, and hanging-indent alignment within 3 mm tolerance via <code>NVDA+Alt+H</code>.</li>
+        <li>Adds multi-column table accessibility (clips line reading to the active cell, announces table/cell coordinates, reads new cells on <code>Tab</code>/<code>Shift+Tab</code>) and <code>Ctrl+Alt+Arrows</code> cell navigation.</li>
+        <li>Makes the <em>Insert &gt; Insert Table</em> (<code>Tablo Ekle</code>) popup accessible via keyboard and automatically closes the stale popup when exiting the custom dialog.</li>
+        <li>Reads modal message dialog text (such as <em>Uyarı</em> on <code>Alt+F4</code>), enables button navigation, and recovers menu focus when <code>Alt+letter</code> shortcuts trap on <code>SunAwtFrame</code>.</li>
         <li>Includes a dedicated settings category under NVDA Preferences &gt; Settings.</li>
       </ul>
     </section>
@@ -124,7 +127,7 @@
           </tr>
           <tr>
             <td><kbd>Tab</kbd> / <kbd>Shift+Tab</kbd></td>
-            <td>Inserts/moves tab and announces horizontal position in centimeters (when metric measurements are enabled).</td>
+            <td>Inserts/moves tab and announces horizontal position in centimeters (when metric measurements are enabled); reads the newly focused cell inside tables.</td>
           </tr>
           <tr>
             <td><kbd>Ctrl+Up</kbd> / <kbd>Ctrl+Down</kbd></td>
@@ -161,6 +164,18 @@
           <tr>
             <td>Library Popup (<kbd>Up</kbd>/<kbd>Down</kbd>, <kbd>Right</kbd>/<kbd>Left</kbd>, <kbd>Tab</kbd>/<kbd>Shift+Tab</kbd>, <kbd>Home</kbd>/<kbd>End</kbd>, <kbd>Enter</kbd>/<kbd>Space</kbd>, <kbd>Escape</kbd>)</td>
             <td>Navigates context menu items past the library popup, enters/browses bullet and numbering gallery styles, applies the selected style, or cleanly closes the menu.</td>
+          </tr>
+          <tr>
+            <td><kbd>Ctrl+Alt+Arrows</kbd> (<kbd>Right</kbd>/<kbd>Left</kbd>/<kbd>Down</kbd>/<kbd>Up</kbd>)</td>
+            <td>Moves across table columns and rows and announces the entered cell.</td>
+          </tr>
+          <tr>
+            <td><em>Insert &gt; Insert Table</em> Popup (<kbd>Arrows</kbd>, <kbd>Home</kbd>/<kbd>End</kbd>, <kbd>Tab</kbd>/<kbd>Shift+Tab</kbd>, <kbd>Enter</kbd>/<kbd>Space</kbd>, <kbd>Escape</kbd>)</td>
+            <td>Selects dimensions in the 10×8 grid, switches via <kbd>Tab</kbd> to the custom <em>Tablo Ekle</em> dialog button, activates with <kbd>Enter</kbd>/<kbd>Space</kbd>, or cancels with <kbd>Escape</kbd>.</td>
+          </tr>
+          <tr>
+            <td>Modal Message Dialogs (e.g., <em>Uyarı</em>: <kbd>Tab</kbd>/<kbd>Shift+Tab</kbd>, <kbd>Arrows</kbd>, <kbd>Home</kbd>/<kbd>End</kbd>, <kbd>Enter</kbd>/<kbd>Space</kbd>, <kbd>Escape</kbd>)</td>
+            <td>Announces message text, cycles through action buttons (<em>Evet</em>/<em>Hayır</em>/<em>Vazgeç</em>), activates the selected button, or cancels with <kbd>Escape</kbd>.</td>
           </tr>
         </tbody>
       </table>
