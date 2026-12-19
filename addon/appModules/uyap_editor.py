@@ -1,4 +1,7 @@
 # -*- coding: utf-8 -*-
+# Copyright (C) 2026 Av. Ferhat Bakıroğlu <audivisplayer@gmail.com>
+# This file is covered by the GNU General Public License version 2 or later.
+# See the file LICENSE for more details.
 """UYAP Doküman Editörü için NVDA Uygulama Modülü."""
 
 from collections import deque

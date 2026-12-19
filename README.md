@@ -6,7 +6,7 @@ Java Access Bridge (JAB) tabanlı **UYAP Doküman Editörü** uygulaması için 
 - **Sürüm:** `1.2.0`
 - **Geliştirici:** Av. Ferhat Bakıroğlu (`audivisplayer@gmail.com`)
 - **Uyumluluk:** NVDA 2024.1 ve üzeri (NVDA 2026.3 üzerinde test edilmiştir)
-- **Lisans:** Apache License 2.0 ([LICENSE](LICENSE))
+- **Lisans:** GNU General Public License v2.0 veya üzeri (GPL v2+) ([LICENSE](LICENSE))
 
 ## Özellikler
 
